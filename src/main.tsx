@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import {
   tauriAdbPort,
+  tauriAuditPort,
   tauriDaemonPort,
   tauriDevicesPort,
   tauriDiagnosticsPort,
@@ -34,6 +35,7 @@ createRoot(root).render(
       devicesPort={tauriDevicesPort}
       diagnosticsPort={tauriDiagnosticsPort}
       settingsPort={tauriSettingsPort}
+      auditPort={tauriAuditPort}
       windowPort={tauriWindowPort}
     />
   </StrictMode>,

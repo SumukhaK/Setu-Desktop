@@ -1,5 +1,6 @@
 //! Native commands that never import Tauri (AD-1, AD-12).
 
+pub mod audit;
 pub mod devices;
 pub mod diagnostics;
 pub mod pair_adb;
@@ -7,6 +8,10 @@ pub mod quit;
 pub mod session;
 pub mod settings;
 
+pub use audit::{
+    audit_status, chain_view, export_report, integrity_of, AuditOutcome, AuditSummary, ChainView,
+    ExportInput, ExportOutcome, Integrity, ReportFormat, SessionRow,
+};
 pub use devices::{
     forget_device, list_devices, set_nickname, DeviceRow, ForgetOutcome, ListOutcome,
     NicknameOutcome,

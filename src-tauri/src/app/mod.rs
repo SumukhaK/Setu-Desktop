@@ -14,7 +14,7 @@ mod tray;
 mod shell {
     use std::path::PathBuf;
     use std::sync::{Mutex, MutexGuard, PoisonError};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use tauri::{Emitter, Manager, WindowEvent};
     use tokio::sync::watch;
@@ -22,6 +22,9 @@ mod shell {
     use crate::adb::{self, AdbConnectOutcome, AdbSnapshot, AdbWatcher};
     use crate::app::status::{resolve_daemon_path, resolve_relay, status_of, AppStatus};
     use crate::app::tray::{setup_tray, show_main};
+    use crate::commands::audit::{
+        audit_status as run_audit_status, export_report, AuditOutcome, ExportInput, ExportOutcome,
+    };
     use crate::commands::devices::{
         forget_device, list_devices, set_nickname, ForgetOutcome, ListOutcome, NicknameOutcome,
     };
@@ -202,6 +205,27 @@ mod shell {
     }
 
     #[tauri::command]
+    async fn audit_status(state: tauri::State<'_, AppState>) -> Result<AuditOutcome, String> {
+        Ok(run_audit_status(ready_client(&state)).await)
+    }
+
+    #[tauri::command]
+    async fn audit_export(
+        app: tauri::AppHandle,
+        input: ExportInput,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<ExportOutcome, String> {
+        let Ok(dir) = app.path().download_dir() else {
+            return Ok(ExportOutcome::SaveFailed);
+        };
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0);
+        Ok(export_report(ready_client(&state), &dir, &input, now_unix).await)
+    }
+
+    #[tauri::command]
     fn window_hide(app: tauri::AppHandle) {
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.hide();
@@ -261,6 +285,8 @@ mod shell {
                 adb_status,
                 adb_connect,
                 diagnostics_run,
+                audit_status,
+                audit_export,
                 window_hide,
                 app_quit
             ])
