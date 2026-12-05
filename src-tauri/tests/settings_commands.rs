@@ -321,17 +321,17 @@ fn settings_round_trip_and_invalid_files_load_default() {
         proxy: Some("http://proxy.example.test:8080".into()),
     };
     store.save(&settings).unwrap();
-    assert!(store.load() == settings);
+    assert!(store.load(None) == settings);
     assert!(!settings_file(&state).with_extension("json.tmp").exists());
 
     std::fs::remove_file(settings_file(&state)).unwrap();
-    assert!(store.load() == ConnectionSettings::default());
+    assert!(store.load(None) == ConnectionSettings::default());
 
     std::fs::write(settings_file(&state), "not json").unwrap();
-    assert!(store.load() == ConnectionSettings::default());
+    assert!(store.load(None) == ConnectionSettings::default());
 
     std::fs::write(settings_file(&state), r#"{"version":2,"label":"x"}"#).unwrap();
-    assert!(store.load() == ConnectionSettings::default());
+    assert!(store.load(None) == ConnectionSettings::default());
 
     let credentialed = format!("http://{}:{}@proxy.example.test:8080", "alice", "pw");
     std::fs::write(
@@ -339,7 +339,28 @@ fn settings_round_trip_and_invalid_files_load_default() {
         format!(r#"{{"version":1,"proxy":"{credentialed}"}}"#),
     )
     .unwrap();
-    assert!(store.load() == ConnectionSettings::default());
+    assert!(store.load(None) == ConnectionSettings::default());
+}
+
+#[test]
+fn pin_saved_for_the_built_in_wss_relay_survives_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Workspace::Solo.state_dir(tmp.path());
+    let store = SettingsStore::new(&state);
+    let fallback = "wss://relay.example.test";
+    let input = SettingsInput {
+        label: "Desk".into(),
+        relay: String::new(),
+        relay_pin: pin64(),
+        proxy: "http://proxy.example.test:8080".into(),
+    };
+    let settings = validate(&input, Some(fallback)).expect("pin for built-in wss relay");
+    store.save(&settings).unwrap();
+
+    // Same built-in relay at the next start: the pin, name and proxy all load.
+    assert!(store.load(Some(fallback)) == settings);
+    // The built-in relay is no longer wss: the pin can't apply, so nothing does.
+    assert!(store.load(Some("relay.example.test:7000")) == ConnectionSettings::default());
 }
 
 #[tokio::test]
@@ -376,7 +397,7 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
     )
     .await;
     assert_eq!(saved, ApplyOutcome::SavedForNextStart);
-    assert_eq!(store.load().label.as_deref(), Some("Desk"));
+    assert_eq!(store.load(None).label.as_deref(), Some("Desk"));
 }
 
 #[tokio::test]
@@ -465,7 +486,7 @@ async fn an_attached_daemon_is_saved_not_restarted() {
         }
         _ => panic!("expected Ready"),
     }
-    assert!(store.load().label.as_deref() == Some("Renamed"));
+    assert!(store.load(None).label.as_deref() == Some("Renamed"));
 
     owner.stop().await;
     attached.stop().await;

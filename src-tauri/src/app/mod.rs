@@ -76,7 +76,7 @@ mod shell {
     fn settings_get(state: tauri::State<'_, AppState>) -> SettingsView {
         let name = computer_name();
         settings_view(
-            &state.settings.load(),
+            &state.settings.load(state.fallback_relay.as_deref()),
             state.fallback_relay.as_deref(),
             name.as_deref(),
         )
@@ -274,7 +274,7 @@ mod shell {
                 let state_dir = Workspace::Solo.state_dir(&app_data);
                 let nicknames = NicknameStore::new(&state_dir);
                 let settings = SettingsStore::new(&state_dir);
-                let stored = settings.load();
+                let stored = settings.load(fallback_relay.as_deref());
                 let exe_dir = std::env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(PathBuf::from))
