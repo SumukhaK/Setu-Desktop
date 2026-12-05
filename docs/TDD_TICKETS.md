@@ -26,7 +26,7 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-09 · Tray and background · Done in [#33](https://github.com/SumukhaK/Setu-Desktop/pull/33)
 - [x] DT-10 · Android 11+ debugger pairing · Done in [#37](https://github.com/SumukhaK/Setu-Desktop/pull/37) (behind `VITE_SETU_ADB_PAIR=1`)
 - [x] DT-11 · Diagnostics · Done in [#39](https://github.com/SumukhaK/Setu-Desktop/pull/39)
-- [ ] DT-12 · Settings: relay, pin, proxy
+- [x] DT-12 · Settings: relay, pin, proxy · Done in [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) (reviewer fix [#42](https://github.com/SumukhaK/Setu-Desktop/pull/42))
 - [ ] UK-05 · Small review nits (redact order, pairing-port hint)
 - [ ] DT-13 · This Computer's Audit Log
 - [ ] DT-14 · Corporate sign-in and token rotation
@@ -256,11 +256,13 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Tests first:** P16 clarification (validate the pin as 64 hex characters with optional colons; applying restarts only that workspace's daemon after naming the sessions it will end; never silently switches transport).
 - **SDK binding:** daemon flags `--relay`, `--relay-pin`, `--relay-ca`, `--proxy`.
 - **Note (2026-11-25):** settings live in `<solo state dir>/desktop-settings.json` (`store/settings.rs`), validated in Rust (`commands/settings.rs`). The proxy field rejects a user name or password, as the prototype does, so no credential is stored or crosses the bridge. Apply ends live sessions, then `Supervisor::restart_with(config)` respawns only a daemon this app spawned; an attached daemon gets "saved, restart Setu to apply". `--relay-ca` (file picker) is left for later.
+- **Review (2026-12-05, #41):** one blocking bug, fixed by the reviewer in #42: `SettingsStore::load` re-validated with the stored relay as its own fallback, so a pin saved for the built-in `wss://` relay (empty relay field) failed `NeedsWss` at the next start and the whole file loaded as default (name, proxy and pin dropped, daemon unpinned). `load` now takes the fallback relay. Nit (UK-05): `SettingsPage.tsx` starts with a UTF-8 BOM. The manual check had no phone, so session ending on Apply is covered by tests only.
 
 ### DT-13 · This Computer's Audit Log
 - **Files:** `src/features/audit/AuditPage.tsx`, `integrityBadge.ts`, `src-tauri/src/commands/audit.rs` (save to user-chosen path).
 - **Tests first:** P15 (verified, unverified, tampered; warnings visible; a read error never shows Verified).
 - **SDK binding:** `audit.verify` → `ChainStatus {valid, anchor, broken_at?, problem?, warnings?}`; `audit.report {format, since?, until?, include_events?}`; `-32021 audit_disabled` → "Audit is off for this workspace".
+- **Note (2026-12-05):** the daemon's `--audit` default is `auto` (corporate only) and `DaemonConfig` passes no `--audit`, so in Solo this page shows the disabled state; a Solo audit toggle is a later product decision. Integrity is decided in Rust (`commands/audit.rs`, `integrity_of`). AD-15: no file picker yet; exports go to the Downloads folder as `setu-audit-<unix>[-tampered].<ext>`. The real-daemon e2e job gains an audit test (`--audit on`: verified, unverified without the key, tampered anchor).
 
 ### DT-14 · Corporate sign-in and token rotation
 - **Files:** `src-tauri/src/identity/oidc.rs` (system browser, Authorization Code + PKCE, loopback redirect), `issuer_client.rs` (calls your org token service with `identity.public_key`), `token_file.rs` (atomic write, 0600), `src/features/corporate/SignIn.tsx`.
@@ -354,12 +356,13 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 
 ---
 
-### UK-05 · Small review nits (DT-10, DT-11)
+### UK-05 · Small review nits (DT-10, DT-11, DT-12)
 - **When:** any time after DT-12; small, one PR.
-- **Files:** `src-tauri/src/log/redact.rs`, `src/features/pair-adb/PairAdbDialog.tsx`, plus the matching tests.
+- **Files:** `src-tauri/src/log/redact.rs`, `src/features/pair-adb/PairAdbDialog.tsx`, `src/features/settings/SettingsPage.tsx`, plus the matching tests.
 - **Tests first:**
   1. `redact()` runs the URL-userinfo and JWT rules before the pairing-code, 6-digit and JSON rules, so `eyJa.eyJb.abc123456xyz` becomes exactly `[redacted-jwt]` (DT-11 review nit).
   2. The pairing-port field shows the hint "Leave empty to let the phone find it." (DT-10 review nit).
+  3. Remove the UTF-8 BOM at the start of `SettingsPage.tsx` (DT-12 review nit; no test needed).
 
 ## 6. Setu-mobile tickets (in order)
 
