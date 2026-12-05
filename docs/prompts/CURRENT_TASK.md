@@ -1,75 +1,65 @@
-# Builder prompt · DT-12 · Settings: computer name, relay, pin, proxy
+# Builder prompt · DT-13 · This Computer's Audit Log
 
 You are the builder for one ticket in `SumukhaK/Setu-Desktop`. Do this ticket only, open one PR, then stop.
 
 ## 0. Read first (in this order, nothing else)
 
-1. `docs/CODEBASE_MEMORY.md` (interfaces, AD-1 to AD-14).
-2. `docs/TDD_TICKETS.md` §5 "DT-12" (including its 2026-11-25 note) and §3 row P16.
-3. `docs/JOURNEYS.md` J6 "Diagnostics" paragraph (the Settings sentences) and row P16; `docs/SCREENS.md` row D10.
-4. Setu-SDK v1.1.0 `API_SPEC.md` §2, the daemon start flags: https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
+1. `docs/CODEBASE_MEMORY.md` (interfaces, AD-1 to AD-15).
+2. `docs/TDD_TICKETS.md` §5 "DT-13" (including its 2026-12-05 note) and §3 row P15.
+3. `docs/JOURNEYS.md` J6 "This Computer's Audit Log" paragraphs and row P15; `docs/SCREENS.md` row D08.
+4. Setu-SDK v1.1.0 `API_SPEC.md` §2 (`audit.report`, `audit.verify`, `-32021`), §3.2 (report JSON) and §3.3 (chain status): https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
 5. The prototype (visual reference only, never app code):
-   - `prototype.js`: `settingsPage()`, the `case 'settings'` submit handler, `parseUrl()`, `validRelay()`, and the `settings` icon path in the icon table at the top
-   - `styles.css`: `form > label`, `input:not([type="checkbox"])`, `input::placeholder`, `input[aria-invalid="true"]`, `.error-message`, `.button-row`, `.standard-card .button-row`
+   - `prototype.js`: `auditPage()`, `auditIntegrity()`, `reportDialog()`, and the `report`, `inbox` and `shield` paths in the icon table at the top
+   - `styles.css`: `.table-wrap`, `table`, `th, td`, `th`, `.audit-anchor`, `.audit-events`, `.audit-anchor select`, `.audit-anchor label`, and the `select` rules
 6. Existing code you'll use or extend:
-   - `src-tauri/src/daemon/config.rs` (`DaemonConfig`, `to_args`), `src-tauri/src/daemon/supervisor.rs`
-   - `src-tauri/src/store/nicknames.rs` (the atomic-JSON pattern to copy)
-   - `src-tauri/src/commands/quit.rs` (`end_all_sessions`)
-   - `src-tauri/src/app/mod.rs` (`setup`, `computer_name()`), `src-tauri/src/app/status.rs` (`resolve_relay`)
-   - `src-tauri/tests/daemon_supervisor.rs` and `tests/support/fake_setu_daemon.rs` (`FAKE_DAEMON_ARGS_FILE`)
-   - `src/app/Shell.tsx`, `src/app/Icon.tsx`, `src/app/QuitConfirm.tsx` (the dialog pattern), `src/App.tsx`, `src/platform/tauri.ts`, `src/main.tsx`, `src/styles/app.css`
+   - `src-tauri/src/commands/diagnostics.rs` (the pattern to copy: timeout, `NotReady`, `Failed{code}`, redaction)
+   - `src-tauri/src/rpc/errors.rs` (`SetuError::AuditDisabled` is `-32021`; check codes there, never guess)
+   - `src-tauri/src/log/redact.rs`, `src-tauri/src/app/mod.rs`
+   - `src-tauri/tests/e2e_real_daemon.rs` (its skip rule and `ChildGuard`)
+   - `src/features/diagnostics/*` (page, port and `sequence` pattern), `src/app/QuitConfirm.tsx` (dialog pattern), `src/app/Shell.tsx`, `src/app/Icon.tsx`, `src/App.tsx`, `src/platform/tauri.ts`, `src/main.tsx`, `src/styles/app.css`
 
-**Facts this ticket relies on (read by the reviewer in the v1.1.0 source, `core/internal/daemon/cmd.go` and `core/internal/engine/transport.go`):**
-- The daemon takes `--label`, `--relay`, `--relay-pin` and `--proxy` at start only. There is no RPC to change them, so applying new values means restarting the daemon.
-- `--relay` accepts `host:port`, `ws://…` or `wss://…`.
-- `--relay-pin` is compared, after removing `:` and lower-casing, with the hex SHA-256 of the relay's leaf certificate DER. The daemon does not check its length; a wrong pin only shows up as a failed TLS connection. It only matters for `wss://`.
-- `--proxy` is parsed with Go's `url.Parse` and used as an HTTP CONNECT proxy for ws/wss. Empty means "use `HTTPS_PROXY`/`HTTP_PROXY`".
-- v1.1.0 has no shutdown RPC. The app can only restart a daemon **it spawned**. An attached daemon (`DaemonState::Ready { attached: true }`) can't be restarted from here.
+**Facts this ticket relies on (read by the reviewer in the v1.1.0 source, `core/internal/daemon/daemon.go`, `core/pkg/genadb/audit/anchor.go`, `core/internal/daemon/cmd.go`):**
+- `audit.verify` takes no params. With audit off it returns `-32021 audit_disabled`. Otherwise it returns `ChainStatus {valid, records, broken_at?, problem?, last_hash?, unchained?, first_seq?, starts_at_genesis, anchor?, warnings?}`. A log it cannot read comes back as a JSON-RPC error, not a status.
+- `anchor` is `verified`, `unverified` (anchor present, key unavailable; a warning says so), `invalid` (forged, edited or unreadable anchor; `valid` is then `false`) or `none` (no anchor file).
+- `audit.report {format, since?, until?, include_events?}`: params are decoded strictly (an unknown key is `-32602`). `since`/`until` must be RFC 3339, else `-32602`. JSON returns `{format:"json", report: Report}`; CSV and HTML return `{format, content: string}`. Audit off → `-32021`.
+- The daemon's `--audit` default is `auto`, which means **corporate only**. `DaemonConfig::to_args` passes no `--audit`, so a Solo daemon started by this app has audit **off**: in Solo the page shows the disabled state. That's expected; don't add an audit flag to `DaemonConfig` (that's a product decision for later).
 
 ## 1. Goal
 
-A **Settings** page in the rail (D10, P16) edits four daemon start values: **Computer name**, **Custom relay URL**, **Relay certificate pin** and **Corporate HTTP proxy**.
-- Rust validates and saves them in a desktop-only JSON file.
-- **Apply** restarts only the Solo daemon this app spawned, after a confirmation that names the live sessions it will end.
-- It never silently switches transport. If the new values fail, the daemon shows Restarting or Failed with those values, and the app never falls back to the old ones.
+An **Audit log** page in the rail (D08, P15) that leads with the integrity of this computer's local audit log, then a short summary of what the log covers, then **Export report** (JSON, CSV or HTML, optional date range) saved to the user's Downloads folder.
+- Rust calls `audit.verify` and `audit.report`, decides the integrity badge, and writes the export file. The page only lays out what Rust returns.
+- **A read error never shows Verified** (P15). Only `valid == true` and `anchor == "verified"` is Verified.
+- Warnings, the broken record index and the problem text stay visible whenever the SDK returns them.
 
 Out of scope:
-- `--relay-ca` (needs a file picker).
-- Proxy user names or passwords. The proxy field rejects them, as the prototype does, so no credential is ever stored or sent back to the page.
-- Corporate workspaces (DT-14+).
-- The audit log (DT-13).
-- The UK-05 nits.
-- Any change to Diagnostics.
+- A save-as file picker (no `tauri-plugin-dialog`; see AD-15 below).
+- Turning audit on for Solo, an anchor-key file setting, `audit rotate`, webhooks.
+- Corporate workspaces (DT-14+), the phone's audit view, UK-05.
+- Any change to Diagnostics or Settings.
 
 ## 2. Files (create or change only these)
 
 ```
-src-tauri/src/store/settings.rs            ConnectionSettings, SettingsStore (atomic JSON)
-src-tauri/src/store/mod.rs                 pub mod settings;
-src-tauri/src/commands/settings.rs         SettingsInput, Invalid, validate(), build_config(), SettingsView, ApplyOutcome, apply_settings()
-src-tauri/src/commands/mod.rs              pub mod settings; re-exports
-src-tauri/src/daemon/supervisor.rs         + Supervisor::restart_with(config) -> RestartOutcome
-src-tauri/src/daemon/mod.rs                re-export RestartOutcome
-src-tauri/tests/settings_commands.rs       validation, store, build_config, apply (§4)
-src-tauri/tests/daemon_supervisor.rs       + restart_with tests (§4)
-src-tauri/src/app/mod.rs                   startup reads settings; + commands settings_get, settings_apply
-src/features/settings/settingsPort.ts      TS mirrors, SettingsPort
-src/features/settings/settingsText.ts      fieldError() messages, outcomeText() (+ .test.ts)
-src/features/settings/SettingsPage.tsx     form, confirm dialog, outcomes (+ .test.tsx)
-src/app/Icon.tsx                           + "settings" icon (prototype path)
-src/app/Shell.tsx (+ Shell.test.tsx)       Page += "settings" (icon "settings", label "Settings")
-src/App.tsx, src/App.test.tsx              optional settingsPort, + rail item and page
-src/platform/tauri.ts                      + tauriSettingsPort
-src/main.tsx                               pass settingsPort
+src-tauri/src/commands/audit.rs            Integrity, ChainView, AuditSummary, AuditOutcome, audit_status(); ReportFormat, ExportOutcome, export_report()
+src-tauri/src/commands/mod.rs              pub mod audit; re-exports
+src-tauri/tests/audit_commands.rs          FakeDaemon tests (§4)
+src-tauri/tests/e2e_real_daemon.rs         + one real-daemon audit test (§4)
+src-tauri/src/app/mod.rs                   + commands audit_status, audit_export
+src/features/audit/auditPort.ts            TS mirrors, AuditPort
+src/features/audit/auditText.ts            integrity copy, outcome copy (+ .test.ts)
+src/features/audit/AuditPage.tsx           anchor card, summary, export dialog (+ .test.tsx)
+src/app/Icon.tsx                           + "report", "inbox", "shield" icons (prototype paths)
+src/app/Shell.tsx (+ Shell.test.tsx)       Page += "audit" (icon "report", label "Audit log")
+src/App.tsx, src/App.test.tsx              optional auditPort, + rail item and page
+src/platform/tauri.ts                      + tauriAuditPort
+src/main.tsx                               pass auditPort
 src/styles/app.css                         port the rules listed in §0 step 5 that app.css doesn't have yet
 ```
 
 Don't touch:
-- `rpc/`, `events/`, `adb/` or `log/`
-- `daemon/config.rs`: its argv order is already right
-- `daemon/workspace.rs`, `ready_line.rs`
-- `store/nicknames.rs`, or the other `commands/*`
-- `capabilities/`, `tauri.conf.json`
+- `rpc/`, `events/`, `adb/`, `log/`, `daemon/`, `store/`
+- the other `commands/*`
+- `Cargo.toml`, `capabilities/`, `tauri.conf.json`
 - `src/state/`, or the other feature folders
 - `docs/`, `README.md`, the prototype, or CI
 
@@ -77,257 +67,143 @@ Add no crate and no npm package.
 
 ## 3. Contract to implement (decided by the architect; do not reinterpret)
 
-**Stored settings (`store/settings.rs`).**
+**AD-15 (new, record it in the PR description):** exports are written by Rust to the OS Downloads folder (`app.path().download_dir()`), named `setu-audit-<unix seconds>[-tampered].<json|csv|html>`, created with `create_new` (on a clash add `-1`…`-9`, then give up as `SaveFailed`). No file picker until a ticket adds the dialog plugin. The page shows the saved path.
+
+**Status (`commands/audit.rs`).**
 
 ```rust
-#[derive(Clone, PartialEq, Default)]          // no Debug (AD-5 habit for config types)
-pub struct ConnectionSettings {
-    pub label: Option<String>,
-    pub relay: Option<String>,
-    pub relay_pin: Option<String>,   // normalized: 64 lower-case hex, no colons
-    pub proxy: Option<String>,
-}
-pub struct SettingsStore { /* path, lock */ }
-impl SettingsStore {
-    pub fn new(state_dir: &Path) -> Self;               // <state_dir>/desktop-settings.json
-    pub fn load(&self) -> ConnectionSettings;            // missing, malformed, wrong version, or any value that fails validate() → Default
-    pub fn save(&self, settings: &ConnectionSettings) -> io::Result<()>;  // atomic: temp file + rename, like NicknameStore
-}
-```
-
-File shape: `{"version":1,"label":…,"relay":…,"relay_pin":…,"proxy":…}`, where an absent value is `null`.
-
-**Validation (`commands/settings.rs`).** It's the only validator. The page shows Rust's verdict and doesn't re-implement the rules.
-
-```rust
-#[derive(Deserialize)]
-pub struct SettingsInput { pub label: String, pub relay: String, pub relay_pin: String, pub proxy: String }
-
 #[derive(Clone, Copy, Serialize, PartialEq, Debug)] #[serde(rename_all = "snake_case")]
-pub enum SettingsField { Label, Relay, RelayPin, Proxy }
-#[derive(Clone, Copy, Serialize, PartialEq, Debug)] #[serde(rename_all = "snake_case")]
-pub enum Problem { Format, TooLong, NeedsWss, HasCredentials }
-#[derive(Clone, Copy, Serialize, PartialEq, Debug)]
-pub struct Invalid { pub field: SettingsField, pub problem: Problem }
+pub enum Integrity { Verified, Unverified, Tampered }
 
-pub fn validate(input: &SettingsInput, fallback_relay: Option<&str>) -> Result<ConnectionSettings, Invalid>;
-```
-
-Trim every field first. An empty field becomes `None`. Then check the fields in this order, and return the first failure:
-
-1. **label:**
-   - more than 64 `char`s → `TooLong`
-   - any `char::is_control` → `Format`
-2. **relay:**
-   - any whitespace inside → `Format`
-   - If it contains `://`:
-     - the scheme, compared without case, must be `ws` or `wss`, else `Format`
-     - the authority is everything up to the first `/`, `?` or `#`
-     - an authority containing `@` → `HasCredentials`
-     - an empty authority → `Format`
-   - Otherwise it must be `host:port`, else `Format`:
-     - host is `[A-Za-z0-9.-]+`, or `[` + `[0-9A-Fa-f:.]+` + `]`
-     - port is 1 to 65535, digits only
-3. **relay_pin:**
-   - remove every `:`; the rest must be exactly 64 ASCII hex digits, else `Format`
-   - store it lower-cased, without colons
-   - Then, if a pin is set and the **effective relay** (the new relay, else `fallback_relay`) doesn't start with `wss://` (compared without case) → `NeedsWss`
-4. **proxy:**
-   - must start with `http://` or `https://` (compared without case), else `Format`
-   - the authority is everything up to the first `/`
-   - an authority containing `@` → `HasCredentials`
-   - otherwise it must be `host:port` as above, else `Format`
-   - anything after the authority other than nothing or a single `/` → `Format`
-
-All four rules are hand-scanned. Don't add a regex or URL crate.
-
-**Effective config.**
-
-```rust
-pub fn build_config(daemon_path: PathBuf, fallback_relay: Option<String>, settings: &ConnectionSettings, computer_name: Option<String>) -> Option<DaemonConfig>;
-```
-
-- `relay` = `settings.relay`, else `fallback_relay`. If both are `None`, return `None`.
-- `label` = `settings.label`, else `computer_name`.
-- `relay_pin` and `proxy` come from `settings`. `adb_path` and `corporate` are `None`.
-
-**Page view.**
-
-```rust
 #[derive(Clone, Serialize, PartialEq, Debug)]
-pub struct SettingsView { pub label: String, pub relay: String, pub relay_pin: String, pub proxy: String,
-                          pub default_label: Option<String>, pub default_relay: Option<String> }
-pub fn settings_view(settings: &ConnectionSettings, fallback_relay: Option<&str>, computer_name: Option<&str>) -> SettingsView;
-```
+pub struct ChainView {
+    pub integrity: Integrity,
+    pub anchor: String,              // "verified" | "unverified" | "invalid" | "none" | "" (absent)
+    pub records: u64,
+    pub broken_at: Option<u64>,      // only when > 0
+    pub problem: Option<String>,     // redacted, only when non-empty
+    pub warnings: Vec<String>,       // each redacted
+}
 
-- `None` values show as `""`.
-- `default_relay` is `fallback_relay` passed through `redact()`.
-- `default_label` is the computer name.
+#[derive(Clone, Serialize, PartialEq, Debug)]
+pub struct SessionRow { pub device: String, pub transport: String, pub start: String, pub end: String, pub end_reason: String }   // "" when absent
 
-**Supervisor.**
+#[derive(Clone, Serialize, PartialEq, Debug)]
+pub struct AuditSummary {
+    pub records: u64, pub sessions: u64, pub operations: u64, pub denials: u64,
+    pub first_event: Option<String>, pub last_event: Option<String>,
+    pub recent: Vec<SessionRow>,     // the last 20 of report.sessions, newest first
+}
 
-```rust
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum RestartOutcome { Restarting, NotOwned }
-impl Supervisor { pub async fn restart_with(&self, config: DaemonConfig) -> RestartOutcome; }
-```
-
-- If the current state is `Ready { attached: true, .. }`, return `NotOwned` and change nothing.
-- If the run task is still alive:
-  - Tell it, through the existing control channel (turn `mpsc::Sender<()>` into a small enum, `Stop | Restart(Box<DaemonConfig>)`), to kill and reap the child it spawned and remove the attach record it owns.
-  - Then publish `Starting` and start again with the new config, with the failure count reset.
-  - A restart that arrives during the backoff sleep applies at once.
-- If the run task has ended (`Failed` or `Stopped`), start a fresh run task on the **same** watch sender, so existing subscribers and the event hub keep working.
-- Return `Restarting` once the request has been handed over. Don't wait for `Ready`.
-- `generation` never repeats within one `Supervisor`. Keep the next generation in the shared struct, not as a local in `run`.
-- `stop()` and the P17 rules are unchanged: a dropped handle never kills the daemon.
-
-**Apply.**
-
-```rust
 #[derive(Clone, Serialize, PartialEq, Debug)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum ApplyOutcome { Applied, SavedForNextStart, SavedNotOwned, Invalid { field: SettingsField, problem: Problem }, SaveFailed }
+pub enum AuditOutcome {
+    Status { chain: ChainView, summary: Option<AuditSummary> },
+    Disabled,                        // -32021
+    NotReady,                        // no Ready client
+    TimedOut,                        // audit.verify took over 30 s
+    Failed { code: Option<i64> },    // any other error, or a result that isn't an object
+}
 
-pub async fn apply_settings(store: &SettingsStore, supervisor: Option<&Supervisor>, input: &SettingsInput,
-                            fallback_relay: Option<String>, daemon_path: PathBuf, computer_name: Option<String>) -> ApplyOutcome;
+pub fn integrity_of(chain: &serde_json::Value) -> Integrity;
+pub async fn audit_status(client: Option<RpcClient>) -> AuditOutcome;
 ```
 
-1. `validate` → on error, `Invalid`. Nothing is saved.
-2. `store.save` → on error, `SaveFailed`.
-3. If there's no supervisor, or `build_config` returns `None` → `SavedForNextStart`.
-4. If the supervisor is `Ready { attached: true }` → `SavedNotOwned`. No session is ended.
-5. Otherwise call `end_all_sessions` with the current ready client (or `None`), under a 5 s timeout, ignoring its outcome. Then call `restart_with(config)`:
-   - `Restarting` → `Applied`
-   - `NotOwned` → `SavedNotOwned`
+- `integrity_of`: `valid == false` (strictly the boolean `false`) or `anchor == "invalid"` → `Tampered`. Else `valid == true` and `anchor == "verified"` → `Verified`. Anything else (missing fields, `none`, `unverified`, wrong types) → `Unverified`.
+- `audit_status` calls `audit.verify` (no params) under a 30 s timeout. On `Status` it then calls `audit.report {"format":"json"}` (no other keys) under its own 30 s timeout. If the report fails in any way, return `Status` with `summary: None`. Never fail the status because of the report.
+- Missing numbers read as `0`, missing strings as `""`. Redact `problem` and each `warnings` entry with `redact()`. Device ids are not redacted (same as DT-08).
+
+**Export.**
+
+```rust
+#[derive(Clone, Copy, Deserialize, PartialEq, Debug)] #[serde(rename_all = "lowercase")]
+pub enum ReportFormat { Json, Csv, Html }
+
+#[derive(Deserialize)]
+pub struct ExportInput { pub format: ReportFormat, pub since: String, pub until: String }   // "" or "YYYY-MM-DD"
+
+#[derive(Clone, Serialize, PartialEq, Debug)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ExportOutcome {
+    Saved { path: String, tampered: bool },
+    InvalidDates,                    // a bad date, or since after until; nothing is sent
+    Disabled, NotReady, TimedOut,
+    Failed { code: Option<i64> },
+    SaveFailed,
+}
+
+pub async fn export_report(client: Option<RpcClient>, dir: &Path, input: &ExportInput, now_unix: u64) -> ExportOutcome;
+```
+
+1. Validate the dates by hand (no chrono): trimmed, empty or exactly `YYYY-MM-DD` with month 1–12 and a day valid for that month (leap years included). `since` becomes `YYYY-MM-DDT00:00:00Z`, `until` becomes `YYYY-MM-DDT23:59:59Z`. If both are set and `since > until` (string compare works) → `InvalidDates`.
+2. No client → `NotReady`.
+3. `audit.verify` (30 s). `-32021` → `Disabled`. Any other error is **not** fatal: `tampered` is `false`. A status whose `integrity_of` is `Tampered` sets `tampered: true`.
+4. `audit.report {format, since?, until?}` (60 s; send `since`/`until` only when set; never send `include_events`). `-32021` → `Disabled`, timeout → `TimedOut`, other error → `Failed{code}`.
+5. Bytes to write: JSON → `serde_json::to_vec_pretty(&result["report"])`; CSV/HTML → `result["content"]` as a string. A missing field → `Failed{code: None}`.
+6. Write to `dir` as in AD-15. Any IO error → `SaveFailed`. `path` is the full path, `display()`-ed.
 
 **Shell (`app/mod.rs`).**
-
-- At startup, load the `SettingsStore` for the Solo state dir. Then build the supervisor config with `build_config(daemon_path, resolve_relay(env, compile-time), &settings, computer_name())`.
-  - `None` → `NotConfigured`, no supervisor, as today.
-- Keep `daemon_path`, `fallback_relay` and the store in `AppState`.
-- Add `#[tauri::command] fn settings_get(..) -> SettingsView`.
-- Add `#[tauri::command] async fn settings_apply(input: SettingsInput, ..) -> Result<ApplyOutcome, String>`.
+- `#[tauri::command] async fn audit_status(..) -> AuditOutcome`: client = the current `Ready.client` (as `diagnostics_run` does).
+- `#[tauri::command] async fn audit_export(input: ExportInput, ..) -> ExportOutcome`: `dir` = `app.path().download_dir()`; if that fails → `SaveFailed`. `now_unix` from `SystemTime`.
 - No other shell change.
 
 **UI.**
 
-- `settingsPort.ts`:
-  - Mirror `SettingsView` (snake_case fields), `SettingsInput` `{ label, relay, relay_pin, proxy }` and `ApplyOutcome`, with `field`/`problem` as string unions.
-  - `SettingsPort { get(): Promise<SettingsView>; apply(input: SettingsInput): Promise<ApplyOutcome> }`.
-  - `tauriSettingsPort.apply` calls `invoke("settings_apply", { input })`.
-- `settingsText.ts`:
-  - `fieldError(field, problem)` returns:
-    - label + too_long → "Use 64 characters or fewer."
-    - label + format → "Remove control characters from the name."
-    - relay + format → "Enter a wss:// or ws:// relay URL, or a TCP host:port."
-    - relay + has_credentials → "Remove the user name and password from the relay URL."
-    - relay_pin + format → "Enter 64 hexadecimal digits, with optional colons."
-    - relay_pin + needs_wss → "A certificate pin needs a wss:// relay."
-    - proxy + format → "Enter an HTTP proxy URL like http://proxy.example.test:8080."
-    - proxy + has_credentials → "Enter the proxy without a user name or password."
-    - any other pair → "Check this value."
-  - `outcomeText(outcome)` returns:
-    - applied → "Settings applied. The Setu service is restarting."
-    - saved_for_next_start → "Settings saved. They apply the next time Setu starts."
-    - saved_not_owned → "Settings saved. Setu is using a service it didn't start, so quit Setu and open it again to apply them."
-    - save_failed → "Couldn't save settings. Try again."
-- `SettingsPage` (props `{ port: SettingsPort; liveDeviceIds: string[] }`):
-  - **Heading:** `<header className="page-heading">` with `<h1 tabIndex={-1}>Settings</h1>` and the subtitle "Local service startup configuration".
-  - **Loading:** on mount, `port.get()` fills the form. While loading, show `<p className="notice" role="status">Loading settings…</p>`. If it's rejected, show `<p className="notice warning" role="alert">Couldn't reach the Setu service. Try again.</p>` with a **Try again** button.
-  - **Form:** one `<section className="card standard-card">` with `<h2>Relay and proxy</h2>` and a `<form noValidate>` holding four labelled inputs. Use the prototype's ids, labels, hints, `maxLength={64}` on the name, and `spellCheck={false}` on the pin.
-    - Placeholders:
-      - name: `default_label ?? ""`
-      - relay: `default_relay ?? "wss://relay.example.test"`
-      - proxy: `"http://proxy.example.test:8080"`
-    - Hint changes from the prototype:
-      - The relay hint gets " Leave empty to use the built-in relay." when `default_relay` is set.
-      - The proxy hint reads "HTTP CONNECT proxy for ws and wss relays. Leave empty to use HTTPS_PROXY. User names and passwords aren't supported."
-  - **Apply** (`button primary`, label "Apply and restart"):
-    - If `liveDeviceIds` is empty, call `port.apply` right away.
-    - Otherwise, open an `alertdialog` in the `QuitConfirm` pattern (focus on Cancel, Escape cancels):
-      - title "Restart the Setu service?"
-      - body "{N} live session(s) will end:" followed by a `<ul>` of the device ids
-      - buttons **Restart and apply** (`button primary danger`) and **Cancel**
-  - **While applying:** the button is disabled and reads "Applying…".
-  - **Outcomes:**
-    - `invalid` → `aria-invalid="true"` on that field only. Show its `fieldError` in `<p id="setting-error" className="error-message" role="alert">`, and point that input's `aria-describedby` at it. Then move focus to that input.
-    - Any other outcome → its `outcomeText` in `<p role="status">` (`save_failed` goes in a `role="alert"` warning notice instead). Clear any field error.
-    - A rejected `apply` → "Couldn't reach the Setu service. Try again." as an alert.
-  - **Late results:** a result that arrives after unmount is ignored (the DiagnosticsPage `sequence` pattern).
-- `Icon`: add `settings` with the prototype's path.
-- `Shell`: `Page` gains `"settings"`, with `navItems.settings = { label: "Settings", icon: "settings" }`.
-- `App`:
-  - optional `settingsPort`
-  - add `"settings"` to `items` after Diagnostics when the port is given
-  - render `SettingsPage` with `liveDeviceIds={live.map((s) => s.deviceId)}`
-  - `main.tsx` passes `tauriSettingsPort`
+- `auditPort.ts`: mirror `ChainView`, `AuditSummary`, `SessionRow`, `AuditOutcome`, `ExportInput { format: "json"|"csv"|"html"; since: string; until: string }` and `ExportOutcome` (snake_case fields). `AuditPort { status(): Promise<AuditOutcome>; export(input: ExportInput): Promise<ExportOutcome> }`. `tauriAuditPort.export` calls `invoke("audit_export", { input })`.
+- `auditText.ts`:
+  - `integrityView(integrity)` → `[label, tone, body]`, copied from the prototype:
+    - verified → "Verified", "good", "The hash chain and signed anchor verified."
+    - unverified → "Unverified", "warning", "The hash chain can be valid while the anchor or its verification key is unavailable."
+    - tampered → "Tampered", "critical", "An invalid chain or anchor was detected. Preserve the files and contact your security team before relying on this report."
+  - `statusProblem(outcome)` for the non-`status` outcomes (each shown with the **Unverified** badge, never Verified):
+    - disabled → "Audit is off for this workspace."
+    - not_ready → "The Setu service isn't ready. Try again when it is."
+    - timed_out → "Verification took too long. Try again."
+    - failed → "Couldn't verify the audit log. Try again."
+  - `exportText(outcome)`:
+    - saved → "Report saved to {path}." plus, when `tampered`, " The log failed verification, so the file name is marked tampered."
+    - invalid_dates → "Enter dates as YYYY-MM-DD, with the start on or before the end."
+    - disabled → "Audit is off for this workspace, so there's nothing to export."
+    - not_ready → "The Setu service isn't ready. Try again when it is."
+    - timed_out → "The report took too long. Try again."
+    - failed → "Couldn't create the report. Try again."
+    - save_failed → "Couldn't save the report to Downloads. Try again."
+- `AuditPage` (props `{ port: AuditPort }`):
+  - **Heading:** `<header className="page-heading">` with `<h1 tabIndex={-1}>This computer's audit log</h1>`, the subtitle "Local daemon records · Central SIEM or webhook handles organization-wide aggregation", and an **Export report** button (`button primary`, icon `inbox`) on the right, as the prototype lays it out. The button is disabled while loading and when the outcome is `disabled`.
+  - **Loading:** on mount (deferred through a microtask, the existing pattern), `port.status()`. While loading, `<p className="notice" role="status">Reading the local audit log…</p>`. A rejected promise counts as `failed`.
+  - **Anchor card:** `<section className="card standard-card audit-anchor">` with `<h2>` "Anchor status" (icon `shield`) and the badge from `integrityView` (`status` outcomes) or **Unverified** (all others). Body: `integrityView`'s text, or `statusProblem` for non-status outcomes. Then, when present: "First broken record: {broken_at}." (`muted`), `problem` in `notice warning`, and every warning as a `<ul>` item. A **Check again** button re-runs `status()`.
+  - **Summary card** (only when `summary` is present): `<section className="card standard-card audit-events">` with `<h2>Coverage</h2>`, a `<dl>` of Records, Sessions, Operations, Denials, First record and Last record (`<time dateTime>`; "—" when absent), then a table (`.table-wrap` > `table`) with columns Start (UTC), Device ID, Transport, End reason, one row per `recent` entry, or one row "No sessions recorded." Show "Operation-level" next to Operations when `operations > 0`, else "Session-level only".
+  - **Export dialog:** an `alertdialog`-free `role="dialog"` in the `QuitConfirm` pattern (focus the format `<select>`, Escape closes), title "Export local audit report", a **Report format** select (JSON, CSV, HTML), **From** and **To** `<input type="date">` (optional), and **Save to Downloads** (`button primary`) + **Cancel**. While exporting, the button is disabled and reads "Saving…". `invalid_dates` keeps the dialog open, marks both date inputs `aria-invalid` and shows the text in `<p className="error-message" role="alert">`. Any other outcome closes the dialog and shows `exportText` under the heading: `saved` in `<p role="status">` (plus `notice warning` styling when `tampered`), everything else in `<p className="notice warning" role="alert">`. A rejected export → "Couldn't reach the Setu service. Try again." as an alert.
+  - **Late results** after unmount are ignored (the `sequence` pattern).
+- `Icon`: add `report`, `inbox`, `shield` with the prototype's paths.
+- `Shell`: `Page` gains `"audit"`, `navItems.audit = { label: "Audit log", icon: "report" }`.
+- `App`: optional `auditPort`; `items` order is Workspace, Devices, **Audit log**, Diagnostics, Settings (as in the prototype); render `AuditPage`. `main.tsx` passes `tauriAuditPort`.
 - CSS: port the listed prototype rules verbatim, apart from formatting. No inline styles.
 
 ## 4. TDD: write these tests first, see them fail, then implement
 
-In Rust tests, build any URL with a user and password from parts (`format!("http://{}:{}@proxy.corp:3128", "alice", "pw")`). In TS, use `["http://", "alice", ":", "pw", "@proxy.corp:3128"].join("")`. That keeps secret scanners on the PR quiet.
-
-- **`tests/settings_commands.rs`:**
-  - **validate, as a table:**
-    - all empty → all `None`
-    - name of 64 chars OK, 65 → `TooLong`; a `\u{7}` → `Format`
-    - relay values accepted:
-      - `wss://relay.example.test`
-      - `WS://10.0.0.5:7000/x`
-      - `relay.example.test:443`
-      - `[::1]:7000`
-    - relay values rejected:
-      - `ftp://x` → `Format`
-      - `wss://` → `Format`
-      - `relay:0` → `Format`
-      - `relay:65536` → `Format`
-      - `relay` → `Format`
-      - `wss://a b` → `Format`
-      - a credentialed `wss://` URL → `HasCredentials`
-    - pins:
-      - 64 hex digits with and without colons are both stored as the same lower-case value
-      - 63 digits → `Format`
-      - a `g` → `Format`
-      - a valid pin with relay `ws://…` → `NeedsWss`
-      - a valid pin with an empty relay and fallback `wss://…` → OK
-      - a valid pin with an empty relay and fallback `relay:7000` → `NeedsWss`
-    - proxies:
-      - `http://proxy.example.test:8080` and `https://p:3128/` are OK
-      - `socks5://p:1` → `Format`
-      - `http://p` (no port) → `Format`
-      - `http://p:8080/path` → `Format`
-      - a credentialed proxy → `HasCredentials`
-    - with two bad fields, the first in rule order is reported
-  - **build_config:**
-    - the settings relay overrides the fallback
-    - no relay anywhere → `None`
-    - an empty label falls back to the computer name
-    - `to_args` of the result has `--relay-pin <normalized>` and `--proxy <value>`
-  - **SettingsStore:**
-    - save then load round-trips
-    - a missing file, malformed JSON, `version: 2`, or a stored proxy with credentials each load as `Default`
-    - no `.tmp` file is left behind
-  - **apply_settings:**
-    - `Invalid` saves nothing (the file doesn't exist)
-    - no supervisor → `SavedForNextStart`, and the file is written
-    - with a supervisor running `fake-setu-daemon` → `Applied`; the next `Ready` has a higher generation and a new pid, and the second argv line holds the new `--label` and `--relay-pin`
-    - an attached supervisor → `SavedNotOwned`; the attached daemon's pid is still alive, and its generation is unchanged
-- **`tests/daemon_supervisor.rs`:**
-  - `restart_with` on a spawned daemon kills the old pid, and the record holds the new pid
-  - a supervisor whose first config points at a missing daemon path reaches `Failed`; then `restart_with` a valid config reaches `Ready` on the same receiver
-  - generation keeps increasing across both
-  - every wait is under `timeout`
-- **`settingsText.test.ts`:** every `fieldError` pair, the fallback, and every `outcomeText` branch.
-- **`SettingsPage.test.tsx`:**
-  - loading → the form is filled from `get()`, and the placeholders use the defaults
-  - with no live sessions, Apply calls `apply` once with the trimmed-as-typed values (Rust trims; the page sends what's typed)
-  - with two live sessions, the dialog lists both ids; Cancel calls nothing; **Restart and apply** calls `apply` once
-  - `invalid` marks only that field, focuses it, and shows its message
-  - each outcome shows its text
-  - a rejected `get`, then **Try again**, loads the form
+- **`tests/audit_commands.rs`** (FakeDaemon):
+  - `integrity_of` table: `{valid:true, anchor:"verified"}` → Verified; `{valid:true, anchor:"unverified"}`, `{valid:true, anchor:"none"}`, `{valid:true}`, `{}`, `{valid:"true", anchor:"verified"}` → Unverified; `{valid:false, anchor:"verified"}`, `{valid:true, anchor:"invalid"}` → Tampered.
+  - `audit_status(None)` → `NotReady`.
+  - `-32021` from `audit.verify` → `Disabled`; `-32603` → `Failed{code: Some(-32603)}`; a non-object result → `Failed{code: None}`. None of these is ever `Verified`.
+  - A tampered status keeps `broken_at`, `problem` and `warnings`; a `problem` holding a JWT-shaped string comes back redacted.
+  - The report request is exactly `{"format":"json"}`. A report error still returns `Status` with `summary: None`. A report with 25 sessions gives 20 `recent` rows, newest first.
+  - `export_report`: bad dates (`2026-13-01`, `2026-02-30`, `26-01-01`, since after until) → `InvalidDates` with zero requests; `2024-02-29` is accepted. The report request carries `since: "…T00:00:00Z"` and `until: "…T23:59:59Z"` and no other keys. JSON writes the pretty `report`; CSV writes `content` byte-for-byte. A tampered verify gives a `-tampered` file name and `tampered: true`; a failing verify still exports with `tampered: false`. A clash adds `-1`. A missing directory → `SaveFailed`. `-32021` on the report → `Disabled`.
+- **`tests/e2e_real_daemon.rs`** (+1 test, same skip rule): spawn `setu-daemon --listen 127.0.0.1:0 --state <tempdir> --relay 127.0.0.1:9 --audit on` directly, parse its ready line with `daemon::parse`, connect with `connect_authenticated`, and assert:
+  - `audit_status` → `Status` with `Verified`;
+  - read `<state>/audit-anchor.key`, delete it → `Unverified` with at least one warning; write the same bytes back → `Verified` again;
+  - then overwrite `<state>/audit.anchor` with `{"version":1}` (the key is present, so the MAC check fails) → `Tampered`;
+  - `export_report` (CSV) into a tempdir saves a file whose first line is the §3.2 CSV header.
+  - Kill the daemon at the end (`ChildGuard`). The whole test is under a `timeout`. If the real daemon behaves differently from these facts, report what it did in the PR instead of bending the assertions.
+- **`auditText.test.ts`:** every `integrityView`, `statusProblem` and `exportText` branch.
+- **`AuditPage.test.tsx`:**
+  - loading, then each integrity shows its badge and text; `broken_at`, `problem` and warnings are visible
+  - every non-status outcome and a rejected `status()` show **Unverified**, never Verified
+  - the summary renders totals and rows; no summary renders no Coverage card
+  - Export: the dialog focuses the format select; Escape and Cancel close it without calling `export`; **Save to Downloads** calls `export` once with `{format, since, until}` as typed; `invalid_dates` keeps it open and marks the dates; `saved` shows the path; `tampered` shows the extra sentence
+  - **Export report** is disabled when audit is off
   - a late result after unmount doesn't throw or update
-- **`Shell.test.tsx` / `App.test.tsx`:** the Settings rail item appears only with a `settingsPort`, after Diagnostics. Clicking it focuses the "Settings" `h1` and calls `get` once.
+- **`Shell.test.tsx` / `App.test.tsx`:** the Audit log rail item appears only with an `auditPort`, between Devices and Diagnostics. Clicking it focuses the `h1` and calls `status` once.
 
 ## 5. Gates (all must pass before you push)
 
@@ -346,7 +222,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-All three CI jobs (`gates-linux`, `gates-windows`, `e2e-linux`) must be green on the PR head.
+All three CI jobs (`gates-linux`, `gates-windows`, `e2e-linux`) must be green on the PR head; `e2e-linux` must show the new audit test **ran** (not skipped) in its `--nocapture` output.
 
 Don't use any of these:
 - `#[allow(...)]`
@@ -357,39 +233,39 @@ Don't use any of these:
 - non-null `!`
 - inline styles
 
-**Manual check** (name the OS): run `npm run tauri dev` with a real daemon and a relay, and pair a phone.
-1. Change the Computer name and apply through the confirm dialog. Show that the session ended, the status strip went Starting → Ready, and the phone shows the new name on the next connect.
-2. Enter a wrong 64-digit pin with a `wss://` relay and apply. Show that the status goes to Restarting/Failed and stays on that relay (no silent fallback).
-3. Clear the pin and apply. Show that it recovers.
+**Manual check** (name the OS): `npm run tauri dev` with a real `setu-daemon` v1.1.0.
+1. Solo as started by the app: the page shows **Unverified** with "Audit is off for this workspace." and Export is disabled.
+2. Quit Setu. Start `setu-daemon --audit on` by hand on the same Solo state dir, or point `SETU_DAEMON_PATH` at a one-line wrapper script that adds `--audit on`; reopen Setu. The page shows **Verified**. Export JSON, CSV and HTML; open each file from Downloads.
+3. Delete `audit-anchor.key` in the state dir and press **Check again**: **Unverified** with the key warning.
 
 Attach screenshots of each step.
 
 ## 6. Architecture and Karpathy pillars (enforced at review)
 
-- **Rust/React separation.** Rust owns validation, the file, the session ending and the restart. The page lays out values and messages and never decides validity (AD-1, AD-9).
-- **AD-5.** No credential can be stored, because the proxy and relay reject userinfo. `ConnectionSettings` and `SettingsInput` don't derive `Debug`.
-- **P17 stays intact.** `restart_with` kills only a child this supervisor spawned; dropping a handle still never kills the daemon.
+- **Rust/React separation.** Rust decides integrity, validates dates and writes the file. The page lays out values and messages (AD-1, AD-9).
+- **P15.** No path from an error, a timeout, a disabled log or a missing field to **Verified**.
+- **AD-5/AD-11.** Only the typed views cross the bridge. No raw report JSON reaches the page; `problem` and warnings are redacted; `user` and `token_id` from the report never cross.
 
 1. **Think before coding.** The PR description opens with `## Assumptions & Trade-offs`. It must cover:
-   - why the attached case is saved, not applied
-   - what a stuck `end_all_sessions` does to Apply
-   - why rejecting proxy credentials is acceptable for now
-2. **Simplicity first.** One file, one validator, one new supervisor method. No live validation while typing, no "test connection" button, no CA file.
-3. **Surgical changes.** Touch only the files in §2. Branch from latest `main` as `feature/DT-12-settings`, with atomic commits:
+   - why the integrity rule lives in Rust and how each error maps to Unverified
+   - AD-15: why Downloads without a picker, and how name clashes are handled
+   - why Solo shows "Audit is off" with the current daemon flags
+2. **Simplicity first.** Two commands, one page, one dialog. No live event tail, no paging, no charts, no file picker.
+3. **Surgical changes.** Touch only the files in §2. Branch from latest `main` as `feature/DT-13-audit-log`, with atomic commits:
    - `test(desktop): …` red
    - `feat(desktop): …` green
 4. **Goal-driven TDD.** Commit the failing tests first. Paste into the PR:
    - the red excerpt
    - the green gate output
-   - the CI links
+   - the CI links (and the e2e audit test's output line)
    - the manual check
 
 ## 7. PR and hard stop
 
-Open one PR against `main` titled `feat(desktop): DT-12 settings`, with this body:
+Open one PR against `main` titled `feat(desktop): DT-13 audit log`, with this body:
 
 ```
-Ticket: DT-12 (docs/TDD_TICKETS.md §5) · Acceptance: P16 (pin validated as 64 hex with optional colons; applying restarts only that workspace's daemon after naming the sessions it will end; never silently switches transport) · SCREENS D10
+Ticket: DT-13 (docs/TDD_TICKETS.md §5) · Acceptance: P15 (verified, unverified, tampered; warnings visible; a read error never shows Verified) · SCREENS D08
 
 ## Assumptions & Trade-offs
 - …
@@ -398,14 +274,10 @@ Ticket: DT-12 (docs/TDD_TICKETS.md §5) · Acceptance: P16 (pin validated as 64 
 - one line per file
 
 ## Test evidence
-OS: …
-<red run excerpt>
-<green gate output>
-<CI run links>
-<manual check: screenshots for name change, wrong pin, recovery>
+- red, green, CI links, manual check (OS, screenshots)
 
 ## Out of scope (left for later tickets)
-- --relay-ca, proxy credentials, corporate workspaces, audit log (DT-13), UK-05 nits
+- file picker, Solo audit toggle, anchor-key setting, rotate, corporate (DT-14+), UK-05
 ```
 
-Then **stop immediately**. Don't start DT-13 or UK-05, don't edit `docs/`, and don't merge.
+Then stop. Don't start another ticket, don't merge, and don't edit `docs/`.
