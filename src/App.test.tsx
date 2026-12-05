@@ -12,6 +12,7 @@ import type {
 } from "./features/devices/devicesPort";
 import type { AdbPort } from "./features/adb/adbStatus";
 import type { DoctorOutcome, DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
+import type { AuditOutcome, AuditPort } from "./features/audit/auditPort";
 import type { SettingsPort, SettingsView } from "./features/settings/settingsPort";
 import type { ConnectOutcome, PairPort } from "./features/pair/pairPort";
 import type { SessionPort } from "./features/session/sessionPort";
@@ -838,6 +839,61 @@ describe("App settings (DT-12)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
     await waitFor(() => {
       expect(get).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("App audit log (DT-13)", () => {
+  it("adds Audit log between Devices and Diagnostics only with an auditPort", async () => {
+    const status = vi.fn((): Promise<AuditOutcome> =>
+      Promise.resolve({
+        outcome: "status",
+        chain: {
+          integrity: "verified",
+          anchor: "verified",
+          records: 0,
+          broken_at: null,
+          problem: null,
+          warnings: [],
+        },
+        summary: null,
+      }),
+    );
+    const auditPort: AuditPort = { status, export: vi.fn() };
+    const { rerender } = render(<App port={daemonPort} hubPort={hubPort} />);
+    expect(screen.queryByRole("button", { name: "Audit log" })).toBeNull();
+
+    rerender(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        devicesPort={fakeDevicesPort()}
+        auditPort={auditPort}
+        diagnosticsPort={{ run: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+      />,
+    );
+    const rail = screen
+      .getAllByRole("button")
+      .filter((button) =>
+        ["Workspace", "Devices", "Audit log", "Diagnostics", "Settings"].includes(
+          button.textContent.trim(),
+        ),
+      );
+    expect(rail.map((button) => button.textContent.trim())).toEqual([
+      "Workspace",
+      "Devices",
+      "Audit log",
+      "Diagnostics",
+      "Settings",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    expect(
+      screen.getByRole("heading", { level: 1, name: "This computer's audit log" }),
+    ).toHaveFocus();
+    await waitFor(() => {
+      expect(status).toHaveBeenCalledTimes(1);
     });
   });
 });

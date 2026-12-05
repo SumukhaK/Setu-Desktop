@@ -8,12 +8,18 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use setu_desktop::commands::audit::{
+    audit_status, export_report, AuditOutcome, ExportInput, ExportOutcome, Integrity, ReportFormat,
+};
 use setu_desktop::commands::session::{connect_with_device, stop_session, StopOutcome};
 use setu_desktop::commands::{
     connect_with_code, forget_device, list_devices, set_nickname, ConnectOutcome, ForgetOutcome,
     ListOutcome, NicknameOutcome, PendingConnect,
 };
-use setu_desktop::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
+use setu_desktop::daemon::{
+    connect_authenticated, parse as parse_ready, DaemonConfig, DaemonState, Supervisor,
+    SupervisorOptions, Workspace,
+};
 use setu_desktop::events::{self, HubEvent, HubMessage};
 use setu_desktop::rpc::RpcClient;
 use setu_desktop::store::nicknames::NicknameStore;
@@ -461,4 +467,114 @@ async fn run(bin_dir: PathBuf) {
     supervisor.stop().await;
     let _ = echo_stop.send(());
     drop(device);
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn real_daemon_audit_chain_states() {
+    let Ok(bin_dir) = std::env::var("SETU_E2E_BIN_DIR") else {
+        println!("SETU_E2E_BIN_DIR not set; skipping real-daemon audit test");
+        return;
+    };
+    timeout(WHOLE, run_audit(PathBuf::from(bin_dir)))
+        .await
+        .expect("the audit e2e finishes in time");
+}
+
+async fn run_audit(bin_dir: PathBuf) {
+    let tmp = TempDir::new().expect("audit temp workspace");
+    let state = tmp.path().join("audit-state");
+    std::fs::create_dir_all(&state).expect("audit state dir");
+    let mut child = Command::new(bin_dir.join("setu-daemon"))
+        .args([
+            "--listen",
+            "127.0.0.1:0",
+            "--state",
+            state.to_str().expect("utf-8 state path"),
+            "--relay",
+            "127.0.0.1:9",
+            "--audit",
+            "on",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start setu-daemon with audit on");
+    let stdout = child.stdout.take().expect("daemon stdout");
+    let _guard = ChildGuard(child);
+    let line = tokio::task::spawn_blocking(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read daemon_ready");
+        line
+    })
+    .await
+    .expect("ready line task");
+    let ready = parse_ready(line.trim()).expect("daemon_ready parses");
+    let (client, _notifications) = timeout(STEP, connect_authenticated(ready.listen, &state))
+        .await
+        .expect("audit connect finishes")
+        .expect("audit connect succeeds");
+
+    match timeout(STEP, audit_status(Some(client.clone())))
+        .await
+        .expect("audit status finishes")
+    {
+        AuditOutcome::Status { chain, .. } => assert_eq!(chain.integrity, Integrity::Verified),
+        other => panic!("expected a verified status, got {other:?}"),
+    }
+
+    let key_path = state.join("audit-anchor.key");
+    let key = std::fs::read(&key_path).expect("anchor key exists");
+    std::fs::remove_file(&key_path).expect("remove anchor key");
+    match timeout(STEP, audit_status(Some(client.clone())))
+        .await
+        .expect("audit status finishes")
+    {
+        AuditOutcome::Status { chain, .. } => {
+            assert_eq!(chain.integrity, Integrity::Unverified);
+            assert!(!chain.warnings.is_empty(), "expected a key warning");
+        }
+        other => panic!("expected unverified, got {other:?}"),
+    }
+    std::fs::write(&key_path, key).expect("restore anchor key");
+    match timeout(STEP, audit_status(Some(client.clone())))
+        .await
+        .expect("audit status finishes")
+    {
+        AuditOutcome::Status { chain, .. } => assert_eq!(chain.integrity, Integrity::Verified),
+        other => panic!("expected verified again, got {other:?}"),
+    }
+
+    std::fs::write(state.join("audit.anchor"), "{\"version\":1}").expect("tamper anchor");
+    match timeout(STEP, audit_status(Some(client.clone())))
+        .await
+        .expect("audit status finishes")
+    {
+        AuditOutcome::Status { chain, .. } => assert_eq!(chain.integrity, Integrity::Tampered),
+        other => panic!("expected tampered, got {other:?}"),
+    }
+
+    let downloads = TempDir::new().expect("export temp dir");
+    let outcome = timeout(
+        STEP,
+        export_report(
+            Some(client),
+            downloads.path(),
+            &ExportInput {
+                format: ReportFormat::Csv,
+                since: "".into(),
+                until: "".into(),
+            },
+            1234,
+        ),
+    )
+    .await
+    .expect("audit export finishes");
+    let ExportOutcome::Saved { path, .. } = outcome else {
+        panic!("expected a saved CSV, got {outcome:?}");
+    };
+    let text = std::fs::read_to_string(&path).expect("exported CSV");
+    assert!(
+        text.starts_with("seq,ts,event,role,user,token_id,device,session,transport,op,path,command,sha256,bytes_up,bytes_down,duration_ms,result,reason,prev_event_hash,event_hash"),
+        "unexpected CSV header: {text}"
+    );
 }

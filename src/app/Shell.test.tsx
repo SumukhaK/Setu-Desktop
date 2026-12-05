@@ -11,9 +11,11 @@ function heading(page: Page) {
       ? "Workspace"
       : page === "devices"
         ? "Devices"
-        : page === "diagnostics"
-          ? "Diagnostics"
-          : "Settings";
+        : page === "audit"
+          ? "This computer's audit log"
+          : page === "diagnostics"
+            ? "Diagnostics"
+            : "Settings";
   return <h1 tabIndex={-1}>{title}</h1>;
 }
 
@@ -128,6 +130,26 @@ describe("Shell", () => {
       </Shell>,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+  });
+
+  it("renders the Audit log item and focuses its heading", () => {
+    const onNavigate = vi.fn();
+    const view = render(
+      <Shell page="workspace" onNavigate={onNavigate} items={["workspace", "devices", "audit"]}>
+        {heading("workspace")}
+      </Shell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    expect(onNavigate).toHaveBeenCalledWith("audit");
+
+    view.rerender(
+      <Shell page="audit" onNavigate={onNavigate} items={["workspace", "devices", "audit"]}>
+        {heading("audit")}
+      </Shell>,
+    );
+    expect(
+      screen.getByRole("heading", { level: 1, name: "This computer's audit log" }),
+    ).toHaveFocus();
   });
 });
 
