@@ -41,8 +41,10 @@ impl SettingsStore {
     }
 
     /// Missing, malformed, wrong version, or any value the validator rejects
-    /// loads as the default settings.
-    pub fn load(&self) -> ConnectionSettings {
+    /// loads as the default settings. `fallback_relay` is the same built-in
+    /// relay `validate` saw at Apply time, so a pin saved with an empty relay
+    /// field (pinning the built-in `wss://` relay) survives a restart.
+    pub fn load(&self, fallback_relay: Option<&str>) -> ConnectionSettings {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return ConnectionSettings::default();
         };
@@ -54,11 +56,11 @@ impl SettingsStore {
         }
         let input = SettingsInput {
             label: file.label.unwrap_or_default(),
-            relay: file.relay.clone().unwrap_or_default(),
+            relay: file.relay.unwrap_or_default(),
             relay_pin: file.relay_pin.unwrap_or_default(),
             proxy: file.proxy.unwrap_or_default(),
         };
-        validate(&input, file.relay.as_deref()).unwrap_or_default()
+        validate(&input, fallback_relay).unwrap_or_default()
     }
 
     pub fn save(&self, settings: &ConnectionSettings) -> io::Result<()> {
