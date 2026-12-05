@@ -12,6 +12,7 @@ import type {
 } from "./features/devices/devicesPort";
 import type { AdbPort } from "./features/adb/adbStatus";
 import type { DoctorOutcome, DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
+import type { SettingsPort, SettingsView } from "./features/settings/settingsPort";
 import type { ConnectOutcome, PairPort } from "./features/pair/pairPort";
 import type { SessionPort } from "./features/session/sessionPort";
 import type { Clock } from "./state/clock";
@@ -795,6 +796,48 @@ describe("App diagnostics (DT-11)", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Diagnostics" })).toHaveFocus();
     await waitFor(() => {
       expect(run).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("App settings (DT-12)", () => {
+  it("adds Settings after Diagnostics only with a settingsPort and loads once", async () => {
+    const view: SettingsView = {
+      label: "Desk",
+      relay: "",
+      relay_pin: "",
+      proxy: "",
+      default_label: "machine",
+      default_relay: "wss://fallback.example.test",
+    };
+    const get = vi.fn(() => Promise.resolve(view));
+    const settingsPort: SettingsPort = { get, apply: vi.fn() };
+    const { rerender } = render(<App port={daemonPort} hubPort={hubPort} />);
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+
+    rerender(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        diagnosticsPort={{ run: vi.fn() }}
+        settingsPort={settingsPort}
+      />,
+    );
+    const rail = screen
+      .getAllByRole("button")
+      .filter((button) =>
+        ["Workspace", "Devices", "Diagnostics", "Settings"].includes(button.textContent.trim()),
+      );
+    expect(rail.map((button) => button.textContent.trim())).toEqual([
+      "Workspace",
+      "Diagnostics",
+      "Settings",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+    await waitFor(() => {
+      expect(get).toHaveBeenCalledTimes(1);
     });
   });
 });

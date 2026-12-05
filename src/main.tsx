@@ -11,6 +11,7 @@ import {
   tauriPairPort,
   tauriSessionHubPort,
   tauriSessionPort,
+  tauriSettingsPort,
   tauriWindowPort,
 } from "./platform/tauri";
 import "./styles/app.css";
@@ -32,6 +33,7 @@ createRoot(root).render(
       clipboard={navigator.clipboard}
       devicesPort={tauriDevicesPort}
       diagnosticsPort={tauriDiagnosticsPort}
+      settingsPort={tauriSettingsPort}
       windowPort={tauriWindowPort}
     />
   </StrictMode>,

@@ -4,7 +4,8 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot, watch};
@@ -60,16 +61,31 @@ pub enum DaemonState {
 }
 
 /// A handle to one running supervisor. Clone freely; every clone can
-/// subscribe and stop.
+/// subscribe, restart and stop.
 #[derive(Clone)]
 pub struct Supervisor {
     shared: Arc<SupervisorShared>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum RestartOutcome {
+    Restarting,
+    NotOwned,
+}
+
+/// Messages from a handle to the running task.
+enum Control {
+    Stop,
+    Restart(Box<DaemonConfig>),
+}
+
 struct SupervisorShared {
     state_tx: Arc<watch::Sender<DaemonState>>,
-    stop_tx: mpsc::Sender<()>,
+    control: std::sync::Mutex<Option<mpsc::Sender<Control>>>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    state_dir: PathBuf,
+    options: SupervisorOptions,
+    next_generation: Arc<AtomicU64>,
 }
 
 impl Supervisor {
@@ -83,19 +99,24 @@ impl Supervisor {
     ) -> Supervisor {
         let state_dir = workspace.state_dir(&app_data);
         let state_tx = Arc::new(watch::Sender::new(DaemonState::Starting));
-        let (stop_tx, stop_rx) = mpsc::channel(1);
+        let (control_tx, control_rx) = mpsc::channel(1);
+        let next_generation = Arc::new(AtomicU64::new(1));
         let task = tokio::spawn(run(
-            state_dir,
+            state_dir.clone(),
             config,
-            options,
+            options.clone(),
             Arc::clone(&state_tx),
-            stop_rx,
+            control_rx,
+            Arc::clone(&next_generation),
         ));
         Supervisor {
             shared: Arc::new(SupervisorShared {
                 state_tx,
-                stop_tx,
+                control: std::sync::Mutex::new(Some(control_tx)),
                 task: tokio::sync::Mutex::new(Some(task)),
+                state_dir,
+                options,
+                next_generation,
             }),
         }
     }
@@ -105,12 +126,72 @@ impl Supervisor {
         self.shared.state_tx.subscribe()
     }
 
+    /// Restart with a new config if this supervisor owns the daemon. An
+    /// attached daemon is never killed or restarted.
+    pub async fn restart_with(&self, config: DaemonConfig) -> RestartOutcome {
+        if matches!(
+            &*self.shared.state_tx.subscribe().borrow(),
+            DaemonState::Ready { attached: true, .. }
+        ) {
+            return RestartOutcome::NotOwned;
+        }
+
+        let mut task = self.shared.task.lock().await;
+        let running = task.as_ref().is_some_and(|handle| !handle.is_finished());
+        if running {
+            let sender = self
+                .shared
+                .control
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(sender) = sender {
+                drop(task);
+                if sender
+                    .send(Control::Restart(Box::new(config.clone())))
+                    .await
+                    .is_ok()
+                {
+                    return RestartOutcome::Restarting;
+                }
+                task = self.shared.task.lock().await;
+            }
+        }
+        if let Some(handle) = task.take() {
+            let _ = handle.await;
+        }
+        let (control_tx, control_rx) = mpsc::channel(1);
+        *self
+            .shared
+            .control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(control_tx);
+        let handle = tokio::spawn(run(
+            self.shared.state_dir.clone(),
+            config,
+            self.shared.options.clone(),
+            Arc::clone(&self.shared.state_tx),
+            control_rx,
+            Arc::clone(&self.shared.next_generation),
+        ));
+        *task = Some(handle);
+        RestartOutcome::Restarting
+    }
+
     /// Stop: kill the spawned child and wait for it, or drop an attached
     /// client; remove the attach record only if this supervisor spawned
     /// that pid; publish `Stopped`. Dropping a `Supervisor` without
     /// `stop()` never kills the daemon (P17).
     pub async fn stop(&self) {
-        let _ = self.shared.stop_tx.try_send(());
+        let sender = self
+            .shared
+            .control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(sender) = sender {
+            let _ = sender.try_send(Control::Stop);
+        }
         let task = self.shared.task.lock().await.take();
         if let Some(task) = task {
             let _ = task.await;
@@ -127,13 +208,13 @@ fn restart_delay(attempt: u32, base: Duration, max: Duration) -> Duration {
     delay.min(max)
 }
 
-/// A future that resolves only when a real stop request arrives. A dropped
-/// stop sender — the `Supervisor` handle was dropped without `stop()` —
-/// must never stop the daemon (P17).
-async fn stop_signal(stop_rx: &mut mpsc::Receiver<()>) {
+/// A future that resolves only when a real control message arrives. A
+/// dropped control sender — the `Supervisor` handle was dropped without
+/// `stop()` — must never stop the daemon (P17).
+async fn control_signal(control_rx: &mut mpsc::Receiver<Control>) -> Control {
     loop {
-        match stop_rx.recv().await {
-            Some(()) => return,
+        match control_rx.recv().await {
+            Some(control) => return control,
             None => std::future::pending::<()>().await,
         }
     }
@@ -346,20 +427,23 @@ fn drain_stdout(stdout: std::process::ChildStdout, first_line: oneshot::Sender<S
 
 enum SuperviseOutcome {
     Stopped,
+    Restart(Box<DaemonConfig>),
     Exited(String),
 }
 
-/// Wait for the daemon to go away (EOF on the connection) or a stop request.
+/// Wait for the daemon to go away (EOF on the connection) or a control
+/// message. Stop kills and reaps an owned child; restart does the same, then
+/// asks the task loop to start again with the new config.
 async fn supervise(
     child: &mut Option<Child>,
     notifications: &mut mpsc::UnboundedReceiver<Notification>,
-    stop_rx: &mut mpsc::Receiver<()>,
+    control_rx: &mut mpsc::Receiver<Control>,
     state_tx: &watch::Sender<DaemonState>,
     state_dir: &Path,
     owns_record: bool,
 ) -> SuperviseOutcome {
     tokio::select! {
-        _ = stop_signal(stop_rx) => {
+        control = control_signal(control_rx) => {
             if let Some(mut child) = child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -367,8 +451,16 @@ async fn supervise(
             if owns_record {
                 remove_attach_record(state_dir);
             }
-            let _ = state_tx.send(DaemonState::Stopped);
-            SuperviseOutcome::Stopped
+            match control {
+                Control::Stop => {
+                    let _ = state_tx.send(DaemonState::Stopped);
+                    SuperviseOutcome::Stopped
+                }
+                Control::Restart(config) => {
+                    let _ = state_tx.send(DaemonState::Starting);
+                    SuperviseOutcome::Restart(config)
+                }
+            }
         }
         _ = connection_end(notifications) => {
             let reason = match child.take() {
@@ -404,12 +496,12 @@ async fn connection_end(notifications: &mut mpsc::UnboundedReceiver<Notification
 
 async fn run(
     state_dir: PathBuf,
-    config: DaemonConfig,
+    mut config: DaemonConfig,
     options: SupervisorOptions,
     state_tx: Arc<watch::Sender<DaemonState>>,
-    mut stop_rx: mpsc::Receiver<()>,
+    mut control_rx: mpsc::Receiver<Control>,
+    next_generation: Arc<AtomicU64>,
 ) {
-    let mut generation: u64 = 1;
     let mut attempt: u32 = 0; // consecutive failures so far
     let mut owns_record = false;
     let mut reason = String::from("the daemon never became ready");
@@ -421,15 +513,27 @@ async fn run(
         if attempt > 0 {
             let retry_in = restart_delay(attempt, options.backoff_base, options.backoff_max);
             let _ = state_tx.send(DaemonState::Restarting { attempt, retry_in });
+            let mut restarted = false;
             tokio::select! {
-                _ = stop_signal(&mut stop_rx) => {
-                    if owns_record {
-                        remove_attach_record(&state_dir);
+                control = control_signal(&mut control_rx) => match control {
+                    Control::Stop => {
+                        if owns_record {
+                            remove_attach_record(&state_dir);
+                        }
+                        let _ = state_tx.send(DaemonState::Stopped);
+                        return;
                     }
-                    let _ = state_tx.send(DaemonState::Stopped);
-                    return;
-                }
+                    Control::Restart(next) => {
+                        config = *next;
+                        attempt = 0;
+                        restarted = true;
+                    }
+                },
                 _ = tokio::time::sleep(retry_in) => {}
+            }
+            if restarted {
+                let _ = state_tx.send(DaemonState::Starting);
+                continue;
             }
         }
         match start_once(&state_dir, &config, &options).await {
@@ -450,6 +554,7 @@ async fn run(
                     } => (client, listen, notifications, pid, true, None),
                 };
                 owns_record = !attached;
+                let generation = next_generation.fetch_add(1, Ordering::SeqCst);
                 let _ = state_tx.send(DaemonState::Ready {
                     client,
                     listen,
@@ -457,13 +562,12 @@ async fn run(
                     pid,
                     attached,
                 });
-                generation += 1;
                 // attempt resets on a Ready: the next exit or failure counts
                 // as attempt 1 again.
                 match supervise(
                     &mut child,
                     &mut notifications,
-                    &mut stop_rx,
+                    &mut control_rx,
                     &state_tx,
                     &state_dir,
                     owns_record,
@@ -471,6 +575,10 @@ async fn run(
                 .await
                 {
                     SuperviseOutcome::Stopped => return,
+                    SuperviseOutcome::Restart(next) => {
+                        config = *next;
+                        attempt = 0;
+                    }
                     SuperviseOutcome::Exited(exit_reason) => {
                         attempt = 1;
                         reason = exit_reason;

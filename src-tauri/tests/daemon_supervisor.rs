@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use setu_desktop::daemon::{
     attach_record_path, read_attach_record, write_attach_record, AttachRecord, DaemonConfig,
-    DaemonState, Supervisor, SupervisorOptions, Workspace,
+    DaemonState, RestartOutcome, Supervisor, SupervisorOptions, Workspace,
 };
 use setu_desktop::rpc::RpcClient;
 use tokio::net::TcpStream;
@@ -420,6 +420,103 @@ fn kill_pid(pid: u32) {
             .arg(pid.to_string())
             .status();
     }
+}
+
+/// DT-12: restart_with kills the spawned daemon, starts the new config and
+/// raises the generation on the same receiver.
+#[tokio::test]
+async fn restart_with_replaces_the_spawned_daemon_and_generation() {
+    let _env = lock_fake_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let state_dir = Workspace::Solo.state_dir(&app_data);
+    let args_file = tmp.path().join("args.jsonl");
+    set_env("FAKE_DAEMON_ARGS_FILE", args_file.as_os_str());
+
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    let (_, first_generation, first_pid, _) = wait_ready(&mut rx).await;
+    let old_listen = match &*rx.borrow_and_update() {
+        DaemonState::Ready { listen, .. } => *listen,
+        _ => panic!("expected Ready"),
+    };
+
+    let mut restarted = config();
+    restarted.label = Some("Second".into());
+    restarted.relay = "wss://relay.example.test".into();
+    assert_eq!(
+        supervisor.restart_with(restarted).await,
+        RestartOutcome::Restarting
+    );
+
+    let second = wait_state(&mut rx, |state| {
+        matches!(
+            state,
+            DaemonState::Ready { generation, .. } if *generation > first_generation
+        )
+    })
+    .await;
+    let (second_generation, second_pid) = match second {
+        DaemonState::Ready {
+            generation, pid, ..
+        } => (generation, pid),
+        _ => panic!("expected Ready"),
+    };
+    assert!(second_generation > first_generation);
+    assert_ne!(second_pid, first_pid, "a new daemon process is required");
+    let record = read_attach_record(&state_dir).expect("new record");
+    assert_eq!(record.pid, second_pid);
+    let text = std::fs::read_to_string(&args_file).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let argv: Vec<String> = serde_json::from_str(lines[1]).expect("second argv line");
+    assert!(args_flag_value(&argv, "--label", "Second"));
+    assert!(args_flag_value(
+        &argv,
+        "--relay",
+        "wss://relay.example.test"
+    ));
+
+    let old = timeout(Duration::from_millis(500), TcpStream::connect(old_listen)).await;
+    assert!(
+        old.map(|result| result.is_err()).unwrap_or(true),
+        "the old daemon port still accepts connections"
+    );
+
+    supervisor.stop().await;
+}
+
+/// DT-12: a supervisor that reached Failed starts a fresh task on the same
+/// watch sender when restart_with is called.
+#[tokio::test]
+async fn restart_with_recovers_a_failed_supervisor_on_the_same_receiver() {
+    let _env = lock_fake_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let args_file = tmp.path().join("args.jsonl");
+    set_env("FAKE_DAEMON_ARGS_FILE", args_file.as_os_str());
+    let options = SupervisorOptions {
+        ready_timeout: Duration::from_millis(300),
+        backoff_base: Duration::from_millis(10),
+        backoff_max: Duration::from_millis(20),
+    };
+    let mut missing = config();
+    missing.daemon_path = tmp.path().join("missing-setu-daemon");
+
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, missing, options);
+    let mut rx = supervisor.subscribe();
+    wait_state(&mut rx, |state| matches!(state, DaemonState::Failed { .. })).await;
+
+    assert_eq!(
+        supervisor.restart_with(config()).await,
+        RestartOutcome::Restarting
+    );
+    let (_, generation, _, attached) = wait_ready(&mut rx).await;
+    assert_eq!(generation, 1);
+    assert!(!attached);
+    assert!(args_file.exists(), "the valid config spawned a daemon");
+
+    supervisor.stop().await;
 }
 
 /// Acceptance P17: the daemon outlives the app's whole runtime, not just

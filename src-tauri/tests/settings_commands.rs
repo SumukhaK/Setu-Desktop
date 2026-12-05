@@ -1,0 +1,513 @@
+//! DT-12 settings validation, store, config and apply tests (P16, AD-5, P17).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use setu_desktop::commands::settings::{
+    apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem, SettingsField,
+    SettingsInput,
+};
+use setu_desktop::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
+use setu_desktop::store::settings::{ConnectionSettings, SettingsStore};
+use tokio::time::timeout;
+
+const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct FakeEnv(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Drop for FakeEnv {
+    fn drop(&mut self) {
+        std::env::remove_var("FAKE_DAEMON_ARGS_FILE");
+        std::env::remove_var("FAKE_DAEMON_NO_READY");
+        std::env::remove_var("FAKE_DAEMON_EXIT_AFTER_MS");
+    }
+}
+
+fn lock_env() -> FakeEnv {
+    FakeEnv(ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn fake_daemon_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_fake-setu-daemon"))
+}
+
+fn input(label: &str, relay: &str, pin: &str, proxy: &str) -> SettingsInput {
+    SettingsInput {
+        label: label.into(),
+        relay: relay.into(),
+        relay_pin: pin.into(),
+        proxy: proxy.into(),
+    }
+}
+
+fn empty() -> SettingsInput {
+    input("", "", "", "")
+}
+
+fn invalid(input: &SettingsInput, fallback: Option<&str>) -> InvalidTuple {
+    match validate(input, fallback) {
+        Ok(_) => panic!("expected an invalid setting"),
+        Err(invalid) => (invalid.field, invalid.problem),
+    }
+}
+
+fn has_pair(argv: &[String], flag: &str, value: &str) -> bool {
+    argv.windows(2)
+        .any(|pair| pair[0] == flag && pair[1] == value)
+}
+
+type InvalidTuple = (SettingsField, Problem);
+
+fn pin64() -> String {
+    "0123456789abcdef".repeat(4)
+}
+
+fn fast_options() -> SupervisorOptions {
+    SupervisorOptions {
+        ready_timeout: Duration::from_millis(500),
+        backoff_base: Duration::from_millis(20),
+        backoff_max: Duration::from_millis(60),
+    }
+}
+
+async fn wait_ready(rx: &mut tokio::sync::watch::Receiver<DaemonState>) -> (u64, u32, bool) {
+    timeout(
+        TEST_TIMEOUT,
+        rx.wait_for(|state| matches!(state, DaemonState::Ready { .. })),
+    )
+    .await
+    .expect("Ready in time")
+    .expect("watch alive");
+    let state = rx.borrow_and_update().clone();
+    match state {
+        DaemonState::Ready {
+            generation,
+            pid,
+            attached,
+            ..
+        } => (generation, pid, attached),
+        _ => panic!("expected Ready"),
+    }
+}
+
+async fn wait_generation_above(
+    rx: &mut tokio::sync::watch::Receiver<DaemonState>,
+    generation: u64,
+) -> (u64, u32) {
+    timeout(TEST_TIMEOUT, rx.wait_for(move |state| {
+        matches!(state, DaemonState::Ready { generation: g, .. } if *g > generation)
+    }))
+    .await
+    .expect("new Ready in time")
+    .expect("watch alive");
+    let state = rx.borrow_and_update().clone();
+    match state {
+        DaemonState::Ready {
+            generation, pid, ..
+        } => (generation, pid),
+        _ => panic!("expected Ready"),
+    }
+}
+
+fn base_config() -> DaemonConfig {
+    DaemonConfig {
+        daemon_path: fake_daemon_path(),
+        relay: "127.0.0.1:7000".into(),
+        label: None,
+        adb_path: None,
+        relay_pin: None,
+        proxy: None,
+        corporate: None,
+    }
+}
+
+fn settings_file(state: &Path) -> PathBuf {
+    state.join("desktop-settings.json")
+}
+
+#[test]
+fn empty_input_is_all_none() {
+    let settings = validate(&empty(), None).expect("empty is valid");
+    assert!(settings == ConnectionSettings::default());
+}
+
+#[test]
+fn label_length_and_control_characters_are_checked() {
+    assert!(validate(&input(&"x".repeat(64), "", "", ""), None).is_ok());
+    assert_eq!(
+        invalid(&input(&"x".repeat(65), "", "", ""), None),
+        (SettingsField::Label, Problem::TooLong)
+    );
+    assert_eq!(
+        invalid(&input("a\u{7}b", "", "", ""), None),
+        (SettingsField::Label, Problem::Format)
+    );
+}
+
+#[test]
+fn accepted_relay_forms() {
+    for relay in [
+        "wss://relay.example.test",
+        "WS://10.0.0.5:7000/x",
+        "relay.example.test:443",
+        "[::1]:7000",
+    ] {
+        let settings = validate(&input("", relay, "", ""), None).expect(relay);
+        assert_eq!(settings.relay.as_deref(), Some(relay.trim()));
+    }
+}
+
+#[test]
+fn rejected_relay_forms() {
+    for relay in [
+        "ftp://x",
+        "wss://",
+        "relay:0",
+        "relay:65536",
+        "relay",
+        "wss://a b",
+    ] {
+        assert_eq!(
+            invalid(&input("", relay, "", ""), None),
+            (SettingsField::Relay, Problem::Format),
+            "relay {relay:?}"
+        );
+    }
+    let with_credentials = format!("wss://{}:{}@relay.example.test", "alice", "pw");
+    assert_eq!(
+        invalid(&input("", &with_credentials, "", ""), None),
+        (SettingsField::Relay, Problem::HasCredentials)
+    );
+}
+
+#[test]
+fn pins_normalize_and_need_a_wss_relay() {
+    let bare = pin64();
+    let colonized = bare
+        .as_bytes()
+        .chunks(2)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join(":");
+    let from_bare = validate(&input("", "wss://relay.example.test", &bare, ""), None).unwrap();
+    let from_colons =
+        validate(&input("", "wss://relay.example.test", &colonized, ""), None).unwrap();
+    assert_eq!(from_bare.relay_pin.as_deref(), Some(bare.as_str()));
+    assert!(from_colons == from_bare);
+
+    assert_eq!(
+        invalid(
+            &input("", "wss://relay.example.test", &bare[..63], ""),
+            None
+        ),
+        (SettingsField::RelayPin, Problem::Format)
+    );
+    let with_g = format!("g{}", &bare[1..]);
+    assert_eq!(
+        invalid(&input("", "wss://relay.example.test", &with_g, ""), None),
+        (SettingsField::RelayPin, Problem::Format)
+    );
+    assert_eq!(
+        invalid(&input("", "ws://relay.example.test", &bare, ""), None),
+        (SettingsField::RelayPin, Problem::NeedsWss)
+    );
+    assert!(validate(&input("", "", &bare, ""), Some("wss://relay.example.test")).is_ok());
+    assert_eq!(
+        invalid(&input("", "", &bare, ""), Some("relay:7000")),
+        (SettingsField::RelayPin, Problem::NeedsWss)
+    );
+}
+
+#[test]
+fn proxy_rules() {
+    for proxy in ["http://proxy.example.test:8080", "https://p:3128/"] {
+        assert!(validate(&input("", "", "", proxy), None).is_ok(), "{proxy}");
+    }
+    for proxy in [
+        "socks5://p:1",
+        "http://p",
+        "http://p:8080/path",
+        "http://p:8080//",
+    ] {
+        assert_eq!(
+            invalid(&input("", "", "", proxy), None),
+            (SettingsField::Proxy, Problem::Format),
+            "proxy {proxy:?}"
+        );
+    }
+    let with_credentials = format!("http://{}:{}@proxy.example.test:8080", "alice", "pw");
+    assert_eq!(
+        invalid(&input("", "", "", &with_credentials), None),
+        (SettingsField::Proxy, Problem::HasCredentials)
+    );
+}
+
+#[test]
+fn the_first_field_in_rule_order_wins() {
+    let with_credentials = format!("http://{}:{}@proxy.example.test:8080", "alice", "pw");
+    let result = invalid(
+        &input(&"x".repeat(65), "ftp://x", "bad", &with_credentials),
+        None,
+    );
+    assert_eq!(result, (SettingsField::Label, Problem::TooLong));
+    assert_eq!(
+        invalid(&input("", "ftp://x", "bad", &with_credentials), None),
+        (SettingsField::Relay, Problem::Format)
+    );
+    assert_eq!(
+        invalid(&input("", "", "bad", &with_credentials), None),
+        (SettingsField::RelayPin, Problem::Format)
+    );
+}
+
+#[test]
+fn build_config_prefers_settings_and_keeps_optional_flags() {
+    let settings = ConnectionSettings {
+        label: Some("Work laptop".into()),
+        relay: Some("wss://relay.example.test".into()),
+        relay_pin: Some("ab".repeat(32)),
+        proxy: Some("http://proxy.example.test:8080".into()),
+    };
+    let config = build_config(
+        fake_daemon_path(),
+        Some("127.0.0.1:7000".into()),
+        &settings,
+        Some("machine".into()),
+    )
+    .expect("configured");
+    assert_eq!(config.relay, "wss://relay.example.test");
+    assert_eq!(config.label.as_deref(), Some("Work laptop"));
+    let tmp = tempfile::tempdir().unwrap();
+    let args = config.to_args(tmp.path());
+    let as_strings: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(has_pair(&as_strings, "--relay-pin", &"ab".repeat(32)));
+    assert!(has_pair(
+        &as_strings,
+        "--proxy",
+        "http://proxy.example.test:8080"
+    ));
+
+    assert!(build_config(
+        fake_daemon_path(),
+        None,
+        &ConnectionSettings::default(),
+        None
+    )
+    .is_none());
+    let fallback_label = build_config(
+        fake_daemon_path(),
+        Some("127.0.0.1:7000".into()),
+        &ConnectionSettings::default(),
+        Some("machine".into()),
+    )
+    .expect("fallback relay");
+    assert_eq!(fallback_label.label.as_deref(), Some("machine"));
+}
+
+#[test]
+fn settings_round_trip_and_invalid_files_load_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Workspace::Solo.state_dir(tmp.path());
+    let store = SettingsStore::new(&state);
+    let settings = ConnectionSettings {
+        label: Some("Desk".into()),
+        relay: Some("wss://relay.example.test".into()),
+        relay_pin: Some(pin64()),
+        proxy: Some("http://proxy.example.test:8080".into()),
+    };
+    store.save(&settings).unwrap();
+    assert!(store.load(None) == settings);
+    assert!(!settings_file(&state).with_extension("json.tmp").exists());
+
+    std::fs::remove_file(settings_file(&state)).unwrap();
+    assert!(store.load(None) == ConnectionSettings::default());
+
+    std::fs::write(settings_file(&state), "not json").unwrap();
+    assert!(store.load(None) == ConnectionSettings::default());
+
+    std::fs::write(settings_file(&state), r#"{"version":2,"label":"x"}"#).unwrap();
+    assert!(store.load(None) == ConnectionSettings::default());
+
+    let credentialed = format!("http://{}:{}@proxy.example.test:8080", "alice", "pw");
+    std::fs::write(
+        settings_file(&state),
+        format!(r#"{{"version":1,"proxy":"{credentialed}"}}"#),
+    )
+    .unwrap();
+    assert!(store.load(None) == ConnectionSettings::default());
+}
+
+#[test]
+fn pin_saved_for_the_built_in_wss_relay_survives_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Workspace::Solo.state_dir(tmp.path());
+    let store = SettingsStore::new(&state);
+    let fallback = "wss://relay.example.test";
+    let input = SettingsInput {
+        label: "Desk".into(),
+        relay: String::new(),
+        relay_pin: pin64(),
+        proxy: "http://proxy.example.test:8080".into(),
+    };
+    let settings = validate(&input, Some(fallback)).expect("pin for built-in wss relay");
+    store.save(&settings).unwrap();
+
+    // Same built-in relay at the next start: the pin, name and proxy all load.
+    assert!(store.load(Some(fallback)) == settings);
+    // The built-in relay is no longer wss: the pin can't apply, so nothing does.
+    assert!(store.load(Some("relay.example.test:7000")) == ConnectionSettings::default());
+}
+
+#[tokio::test]
+async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = Workspace::Solo.state_dir(tmp.path());
+    let store = SettingsStore::new(&state);
+
+    let invalid_outcome = apply_settings(
+        &store,
+        None,
+        &input("", "ftp://x", "", ""),
+        Some("127.0.0.1:7000".into()),
+        fake_daemon_path(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        invalid_outcome,
+        ApplyOutcome::Invalid {
+            field: SettingsField::Relay,
+            problem: Problem::Format
+        }
+    );
+    assert!(!settings_file(&state).exists());
+
+    let saved = apply_settings(
+        &store,
+        None,
+        &input("Desk", "wss://relay.example.test", "", ""),
+        Some("127.0.0.1:7000".into()),
+        fake_daemon_path(),
+        None,
+    )
+    .await;
+    assert_eq!(saved, ApplyOutcome::SavedForNextStart);
+    assert_eq!(store.load(None).label.as_deref(), Some("Desk"));
+}
+
+#[tokio::test]
+async fn applying_restarts_an_owned_daemon_with_the_new_argv() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let state = Workspace::Solo.state_dir(&app_data);
+    let args_file = tmp.path().join("args.jsonl");
+    std::env::set_var("FAKE_DAEMON_ARGS_FILE", &args_file);
+
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    let (generation, _pid, _) = wait_ready(&mut rx).await;
+
+    let store = SettingsStore::new(&state);
+    let pin = pin64();
+    let outcome = apply_settings(
+        &store,
+        Some(&supervisor),
+        &input("Renamed", "wss://relay.example.test", &pin, ""),
+        Some("127.0.0.1:7000".into()),
+        fake_daemon_path(),
+        None,
+    )
+    .await;
+    assert_eq!(outcome, ApplyOutcome::Applied);
+
+    let (new_generation, _) = wait_generation_above(&mut rx, generation).await;
+    assert!(new_generation > generation);
+
+    let text = std::fs::read_to_string(&args_file).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.len() >= 2, "second argv line missing: {text}");
+    let second: Vec<String> = serde_json::from_str(lines[1]).unwrap();
+    assert!(has_pair(&second, "--label", "Renamed"));
+    assert!(has_pair(&second, "--relay-pin", &pin));
+    assert!(has_pair(&second, "--relay", "wss://relay.example.test"));
+
+    supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn an_attached_daemon_is_saved_not_restarted() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let state = Workspace::Solo.state_dir(&app_data);
+
+    let owner = Supervisor::start(
+        Workspace::Solo,
+        app_data.clone(),
+        base_config(),
+        fast_options(),
+    );
+    let mut owner_rx = owner.subscribe();
+    let (_owner_generation, owner_pid, _) = wait_ready(&mut owner_rx).await;
+
+    let attached = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut attached_rx = attached.subscribe();
+    let (attached_generation, attached_pid, is_attached) = wait_ready(&mut attached_rx).await;
+    assert!(is_attached);
+    assert_eq!(attached_pid, owner_pid);
+
+    let store = SettingsStore::new(&state);
+    let outcome = apply_settings(
+        &store,
+        Some(&attached),
+        &input("Renamed", "wss://relay.example.test", "", ""),
+        Some("127.0.0.1:7000".into()),
+        fake_daemon_path(),
+        None,
+    )
+    .await;
+    assert_eq!(outcome, ApplyOutcome::SavedNotOwned);
+    match &*attached_rx.borrow() {
+        DaemonState::Ready {
+            generation,
+            pid,
+            attached,
+            ..
+        } => {
+            assert_eq!(*generation, attached_generation);
+            assert_eq!(*pid, attached_pid);
+            assert!(attached);
+        }
+        _ => panic!("expected Ready"),
+    }
+    assert!(store.load(None).label.as_deref() == Some("Renamed"));
+
+    owner.stop().await;
+    attached.stop().await;
+}
+
+#[test]
+fn settings_view_defaults_are_redacted_and_empty_when_absent() {
+    let settings = ConnectionSettings {
+        label: None,
+        relay: None,
+        relay_pin: None,
+        proxy: None,
+    };
+    let view = settings_view(&settings, Some("wss://relay.example.test"), Some("machine"));
+    assert_eq!(view.label, "");
+    assert_eq!(view.relay, "");
+    assert_eq!(view.relay_pin, "");
+    assert_eq!(view.proxy, "");
+    assert_eq!(view.default_label.as_deref(), Some("machine"));
+    assert_eq!(
+        view.default_relay.as_deref(),
+        Some("wss://relay.example.test")
+    );
+}

@@ -11,6 +11,12 @@ import type {
   NicknameOutcome,
 } from "../features/devices/devicesPort";
 import type { DoctorOutcome, DiagnosticsPort } from "../features/diagnostics/diagnosticsPort";
+import type {
+  ApplyOutcome,
+  SettingsInput,
+  SettingsPort,
+  SettingsView,
+} from "../features/settings/settingsPort";
 import type { ConnectOutcome, PairPort } from "../features/pair/pairPort";
 import type { PairAdbOutcome, PairAdbPort } from "../features/pair-adb/pairAdbPort";
 import type { SessionPort, StopOutcome } from "../features/session/sessionPort";
@@ -31,6 +37,15 @@ export const tauriDaemonPort: DaemonPort = {
 export const tauriDiagnosticsPort: DiagnosticsPort = {
   run() {
     return invoke<DoctorOutcome>("diagnostics_run");
+  },
+};
+
+export const tauriSettingsPort: SettingsPort = {
+  get() {
+    return invoke<SettingsView>("settings_get");
+  },
+  apply(input: SettingsInput) {
+    return invoke<ApplyOutcome>("settings_apply", { input });
   },
 };
 

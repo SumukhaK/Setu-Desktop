@@ -6,7 +6,14 @@ import { Shell } from "./Shell";
 import type { Page } from "./Shell";
 
 function heading(page: Page) {
-  const title = page === "workspace" ? "Workspace" : page === "devices" ? "Devices" : "Diagnostics";
+  const title =
+    page === "workspace"
+      ? "Workspace"
+      : page === "devices"
+        ? "Devices"
+        : page === "diagnostics"
+          ? "Diagnostics"
+          : "Settings";
   return <h1 tabIndex={-1}>{title}</h1>;
 }
 
@@ -95,6 +102,32 @@ describe("Shell", () => {
       </Shell>,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Diagnostics" })).toHaveFocus();
+  });
+
+  it("renders the Settings item and focuses its heading", () => {
+    const onNavigate = vi.fn();
+    const view = render(
+      <Shell
+        page="workspace"
+        onNavigate={onNavigate}
+        items={["workspace", "devices", "diagnostics", "settings"]}
+      >
+        {heading("workspace")}
+      </Shell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onNavigate).toHaveBeenCalledWith("settings");
+
+    view.rerender(
+      <Shell
+        page="settings"
+        onNavigate={onNavigate}
+        items={["workspace", "devices", "diagnostics", "settings"]}
+      >
+        {heading("settings")}
+      </Shell>,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
   });
 });
 

@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 
-export type Page = "workspace" | "devices" | "diagnostics";
+export type Page = "workspace" | "devices" | "diagnostics" | "settings";
 
 const navItems: Record<Page, { label: string; icon: IconName }> = {
   workspace: { label: "Workspace", icon: "grid" },
   devices: { label: "Devices", icon: "phone" },
   diagnostics: { label: "Diagnostics", icon: "terminal" },
+  settings: { label: "Settings", icon: "settings" },
 };
 
 export function Shell({

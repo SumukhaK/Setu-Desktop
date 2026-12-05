@@ -27,13 +27,17 @@ mod shell {
     };
     use crate::commands::quit::{end_all_sessions, QuitLatch};
     use crate::commands::session::{connect_with_device, stop_session, StopOutcome};
+    use crate::commands::settings::{
+        apply_settings, build_config, settings_view, ApplyOutcome, SettingsInput, SettingsView,
+    };
     use crate::commands::{
         cancel_pending, connect_with_code, pair_adb, run_doctor, ConnectOutcome, DoctorOutcome,
         PairAdbOutcome, PendingConnect,
     };
-    use crate::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
+    use crate::daemon::{DaemonState, Supervisor, SupervisorOptions, Workspace};
     use crate::events::{start as start_event_hub, EventHub};
     use crate::store::nicknames::NicknameStore;
+    use crate::store::settings::SettingsStore;
 
     pub(crate) struct AppState {
         status: Mutex<AppStatus>,
@@ -41,6 +45,9 @@ mod shell {
         pub(crate) hub: Option<EventHub>,
         pending: PendingConnect,
         nicknames: NicknameStore,
+        settings: SettingsStore,
+        daemon_path: PathBuf,
+        fallback_relay: Option<String>,
         quit_latch: QuitLatch,
         _adb: AdbWatcher,
         adb_status: watch::Receiver<AdbSnapshot>,
@@ -63,6 +70,32 @@ mod shell {
     #[tauri::command]
     fn daemon_status(state: tauri::State<'_, AppState>) -> AppStatus {
         lock_status(&state).clone()
+    }
+
+    #[tauri::command]
+    fn settings_get(state: tauri::State<'_, AppState>) -> SettingsView {
+        let name = computer_name();
+        settings_view(
+            &state.settings.load(state.fallback_relay.as_deref()),
+            state.fallback_relay.as_deref(),
+            name.as_deref(),
+        )
+    }
+
+    #[tauri::command]
+    async fn settings_apply(
+        input: SettingsInput,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<ApplyOutcome, String> {
+        Ok(apply_settings(
+            &state.settings,
+            state.supervisor.as_ref(),
+            &input,
+            state.fallback_relay.clone(),
+            state.daemon_path.clone(),
+            computer_name(),
+        )
+        .await)
     }
 
     #[tauri::command]
@@ -214,6 +247,8 @@ mod shell {
             })
             .invoke_handler(tauri::generate_handler![
                 daemon_status,
+                settings_get,
+                settings_apply,
                 session_resync,
                 session_connect_code,
                 session_cancel_connect,
@@ -230,47 +265,42 @@ mod shell {
                 app_quit
             ])
             .setup(|app| {
-                let relay = resolve_relay(
+                let fallback_relay = resolve_relay(
                     std::env::var("SETU_RELAY_URL").ok(),
                     option_env!("SETU_RELAY_URL"),
                 );
-                let initial = match relay {
-                    Some(_) => AppStatus::Starting,
-                    None => AppStatus::NotConfigured,
-                };
 
                 let app_data = app.path().app_data_dir()?;
                 let state_dir = Workspace::Solo.state_dir(&app_data);
                 let nicknames = NicknameStore::new(&state_dir);
-                let supervisor = match relay {
-                    Some(relay) => {
-                        let exe_dir = std::env::current_exe()
-                            .ok()
-                            .and_then(|exe| exe.parent().map(PathBuf::from))
-                            .unwrap_or_else(|| PathBuf::from("."));
-                        let config = DaemonConfig {
-                            daemon_path: resolve_daemon_path(
-                                std::env::var_os("SETU_DAEMON_PATH"),
-                                &exe_dir,
-                            ),
-                            relay,
-                            label: computer_name(),
-                            adb_path: None,
-                            relay_pin: None,
-                            proxy: None,
-                            corporate: None,
-                        };
-                        Some(tauri::async_runtime::block_on(async move {
-                            Supervisor::start(
-                                Workspace::Solo,
-                                app_data,
-                                config,
-                                SupervisorOptions::default(),
-                            )
-                        }))
-                    }
-                    None => None,
+                let settings = SettingsStore::new(&state_dir);
+                let stored = settings.load(fallback_relay.as_deref());
+                let exe_dir = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(PathBuf::from))
+                    .unwrap_or_else(|| PathBuf::from("."));
+                let daemon_path =
+                    resolve_daemon_path(std::env::var_os("SETU_DAEMON_PATH"), &exe_dir);
+                let config = build_config(
+                    daemon_path.clone(),
+                    fallback_relay.clone(),
+                    &stored,
+                    computer_name(),
+                );
+                let initial = match &config {
+                    Some(_) => AppStatus::Starting,
+                    None => AppStatus::NotConfigured,
                 };
+                let supervisor = config.map(|config| {
+                    tauri::async_runtime::block_on(async move {
+                        Supervisor::start(
+                            Workspace::Solo,
+                            app_data,
+                            config,
+                            SupervisorOptions::default(),
+                        )
+                    })
+                });
 
                 let states = supervisor.as_ref().map(Supervisor::subscribe);
                 let hub_pair = states.as_ref().map(|receiver| {
@@ -293,6 +323,9 @@ mod shell {
                     hub: hub_pair.as_ref().map(|(hub, _)| hub.clone()),
                     pending: PendingConnect::default(),
                     nicknames,
+                    settings,
+                    daemon_path,
+                    fallback_relay,
                     quit_latch: QuitLatch::default(),
                     _adb: watcher,
                     adb_status: adb_status.clone(),
