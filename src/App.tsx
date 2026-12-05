@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DevicesPage } from "./app/DevicesPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
+import { SettingsPage } from "./features/settings/SettingsPage";
 import { QuitConfirm } from "./app/QuitConfirm";
 import { Shell } from "./app/Shell";
 import type { Page } from "./app/Shell";
@@ -12,6 +13,7 @@ import type { AdbPort } from "./features/adb/adbStatus";
 import { useAdbStatus } from "./features/adb/useAdbStatus";
 import type { DevicesPort } from "./features/devices/devicesPort";
 import type { DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
+import type { SettingsPort } from "./features/settings/settingsPort";
 import type { PairPort } from "./features/pair/pairPort";
 import type { PairAdbPort } from "./features/pair-adb/pairAdbPort";
 import type { SessionPort } from "./features/session/sessionPort";
@@ -37,6 +39,7 @@ export function App({
   devicesPort,
   windowPort,
   diagnosticsPort,
+  settingsPort,
 }: {
   port: DaemonPort;
   hubPort: SessionHubPort;
@@ -49,6 +52,7 @@ export function App({
   devicesPort?: DevicesPort;
   windowPort?: WindowPort;
   diagnosticsPort?: DiagnosticsPort;
+  settingsPort?: SettingsPort;
 }) {
   const stopPort = sessionPort ?? noSessionPort;
   const targetClipboard = clipboard ?? noClipboard;
@@ -70,6 +74,9 @@ export function App({
   }
   if (diagnosticsPort !== undefined) {
     items.push("diagnostics");
+  }
+  if (settingsPort !== undefined) {
+    items.push("settings");
   }
   const endedNotices = sessions.ended.filter(
     (session) =>
@@ -185,8 +192,10 @@ export function App({
         devicesPort !== undefined ? (
           <DevicesPage port={devicesPort} liveDeviceIds={live.map((session) => session.deviceId)} />
         ) : null
-      ) : diagnosticsPort !== undefined ? (
+      ) : page === "diagnostics" && diagnosticsPort !== undefined ? (
         <DiagnosticsPage port={diagnosticsPort} clipboard={targetClipboard} />
+      ) : page === "settings" && settingsPort !== undefined ? (
+        <SettingsPage port={settingsPort} liveDeviceIds={live.map((session) => session.deviceId)} />
       ) : null}
     </Shell>
   );
