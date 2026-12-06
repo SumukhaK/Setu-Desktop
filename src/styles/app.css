@@ -485,6 +485,34 @@ svg.icon {
 .standard-card .button-row {
   margin-top: 12px;
 }
+.detail-list {
+  padding: 3px 16px;
+}
+.detail-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 39px;
+  border-bottom: 1px solid var(--line);
+}
+.detail-list > div:last-child {
+  border-bottom: 0;
+}
+.detail-list dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.detail-list dd {
+  text-align: right;
+  font-size: 12px;
+  font-weight: 640;
+  overflow-wrap: anywhere;
+}
+.standard-card .detail-list {
+  padding: 0;
+  margin-top: 6px;
+}
 .hint {
   color: var(--muted);
   font-size: 11.5px;

@@ -138,6 +138,56 @@ describe("AuditPage", () => {
     expect(screen.queryByRole("heading", { name: "Coverage" })).toBeNull();
   });
 
+  it("renders Coverage as a detail list with each term and value in a div", async () => {
+    render(<AuditPage port={fakePort(() => Promise.resolve(status("verified")))} />);
+    await screen.findByText("Verified");
+
+    const list = document.querySelector("dl.detail-list");
+    expect(list).not.toBeNull();
+    const term = screen.getByText("Records");
+    const row = term.closest("div");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("Records10");
+  });
+
+  it("puts a saved export result directly after the heading", async () => {
+    render(
+      <AuditPage
+        port={fakePort(
+          () => Promise.resolve(status("verified")),
+          () =>
+            Promise.resolve({
+              outcome: "saved",
+              path: "C:/Downloads/a.json",
+              tampered: false,
+            }),
+        )}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Export report" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save to Downloads" }));
+
+    const savedLine = await screen.findByText("Report saved to C:/Downloads/a.json.");
+    const anchorHeading = screen.getByRole("heading", { name: /Anchor status/ });
+    expect(savedLine.compareDocumentPosition(anchorHeading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("renders duplicate warnings with no React key warning", async () => {
+    const duplicate: AuditOutcome = {
+      outcome: "status",
+      chain: { ...chain("unverified"), warnings: ["same warning", "same warning"] },
+      summary: null,
+    };
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      render(<AuditPage port={fakePort(() => Promise.resolve(duplicate))} />);
+      expect(await screen.findAllByText("same warning")).toHaveLength(2);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("opens the export dialog, focuses the select and closes on Escape/Cancel", async () => {
     const exportRun = vi.fn();
     render(<AuditPage port={fakePort(() => Promise.resolve(status("verified")), exportRun)} />);

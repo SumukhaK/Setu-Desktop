@@ -1,14 +1,15 @@
 //! Redaction is the single native text choke point (AD-5, DT-10). Hand-scanned
 //! so the core adds no regex or logging dependency.
 
-/// Mask ephemeral pairing codes, exact six-digit runs, and secret JSON values.
-/// Everything else is copied byte-for-byte.
+/// Mask secret URL userinfo and JWT-shaped tokens first, then ephemeral pairing
+/// codes, exact six-digit runs, and secret JSON values. Everything else is
+/// copied byte-for-byte.
 pub fn redact(input: &str) -> String {
-    let codes = mask_pairing_codes(input);
+    let urls = mask_url_userinfo(input);
+    let jwts = mask_jwts(&urls);
+    let codes = mask_pairing_codes(&jwts);
     let digits = mask_six_digits(&codes);
-    let json = mask_json_values(&digits);
-    let urls = mask_url_userinfo(&json);
-    mask_jwts(&urls)
+    mask_json_values(&digits)
 }
 
 fn ascii_digit(byte: u8) -> bool {
@@ -296,5 +297,12 @@ mod tests {
         assert_eq!(redact("eyJ"), "eyJ");
         let adjacent = format!("x{token}x");
         assert_eq!(redact(&adjacent), adjacent);
+    }
+
+    #[test]
+    fn jwt_rule_runs_before_six_digit_masking() {
+        assert_eq!(redact("eyJa.eyJb.abc123456xyz"), "[redacted-jwt]");
+        let url = format!("https://{}:{}@host/x", "alice", "pw");
+        assert_eq!(redact(&url), "https://[redacted]@host/x");
     }
 }

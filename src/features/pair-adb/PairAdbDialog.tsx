@@ -104,7 +104,11 @@ export function PairAdbDialog({
           autoComplete="off"
           spellCheck={false}
           disabled={pending}
+          aria-describedby="pair-adb-port-hint"
         />
+        <p id="pair-adb-port-hint" className="hint">
+          Leave empty to let the phone find it.
+        </p>
         {message !== null && (
           <p role="alert" className="notice">
             {message}
