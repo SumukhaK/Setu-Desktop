@@ -139,6 +139,17 @@ export function AuditPage({ port }: { port: AuditPort }) {
         </div>
       </header>
 
+      {saved !== null && (
+        <p className={saved.tampered ? "notice warning" : undefined} role="status">
+          {exportText(saved)}
+        </p>
+      )}
+      {exportErrorCopy !== null && (
+        <p className="notice warning" role="alert">
+          {exportErrorCopy}
+        </p>
+      )}
+
       {loading && (
         <p className="notice" role="status">
           Reading the local audit log…
@@ -165,8 +176,8 @@ export function AuditPage({ port }: { port: AuditPort }) {
           )}
           {status !== null && status.chain.warnings.length > 0 && (
             <ul>
-              {status.chain.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+              {status.chain.warnings.map((warning, index) => (
+                <li key={`warning-${String(index)}`}>{warning}</li>
               ))}
             </ul>
           )}
@@ -182,52 +193,53 @@ export function AuditPage({ port }: { port: AuditPort }) {
         </section>
       )}
 
-      {saved !== null && (
-        <p className={saved.tampered ? "notice warning" : undefined} role="status">
-          {exportText(saved)}
-        </p>
-      )}
-      {exportErrorCopy !== null && (
-        <p className="notice warning" role="alert">
-          {exportErrorCopy}
-        </p>
-      )}
-
       {status !== null && status.summary !== null && (
         <section className="card standard-card audit-events">
           <h2>Coverage</h2>
-          <dl>
-            <dt>Records</dt>
-            <dd>{status.summary.records}</dd>
-            <dt>Sessions</dt>
-            <dd>{status.summary.sessions}</dd>
-            <dt>Operations</dt>
-            <dd>
-              {status.summary.operations}{" "}
-              {status.summary.operations > 0 ? (
-                <span>Operation-level</span>
-              ) : (
-                <span>Session-level only</span>
-              )}
-            </dd>
-            <dt>Denials</dt>
-            <dd>{status.summary.denials}</dd>
-            <dt>First record</dt>
-            <dd>
-              {status.summary.first_event === null ? (
-                "—"
-              ) : (
-                <time dateTime={status.summary.first_event}>{status.summary.first_event}</time>
-              )}
-            </dd>
-            <dt>Last record</dt>
-            <dd>
-              {status.summary.last_event === null ? (
-                "—"
-              ) : (
-                <time dateTime={status.summary.last_event}>{status.summary.last_event}</time>
-              )}
-            </dd>
+          <dl className="detail-list">
+            <div>
+              <dt>Records</dt>
+              <dd>{status.summary.records}</dd>
+            </div>
+            <div>
+              <dt>Sessions</dt>
+              <dd>{status.summary.sessions}</dd>
+            </div>
+            <div>
+              <dt>Operations</dt>
+              <dd>
+                {status.summary.operations}{" "}
+                {status.summary.operations > 0 ? (
+                  <span>Operation-level</span>
+                ) : (
+                  <span>Session-level only</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Denials</dt>
+              <dd>{status.summary.denials}</dd>
+            </div>
+            <div>
+              <dt>First record</dt>
+              <dd>
+                {status.summary.first_event === null ? (
+                  "—"
+                ) : (
+                  <time dateTime={status.summary.first_event}>{status.summary.first_event}</time>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Last record</dt>
+              <dd>
+                {status.summary.last_event === null ? (
+                  "—"
+                ) : (
+                  <time dateTime={status.summary.last_event}>{status.summary.last_event}</time>
+                )}
+              </dd>
+            </div>
           </dl>
           <div className="table-wrap">
             <table>

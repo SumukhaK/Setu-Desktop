@@ -306,6 +306,20 @@ fn extension(format: ReportFormat) -> &'static str {
     }
 }
 
+fn write_file<W: Write>(path: &Path, mut writer: W, bytes: &[u8]) -> std::io::Result<()> {
+    if let Err(error) = writer.write_all(bytes) {
+        drop(writer);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    if let Err(error) = writer.flush() {
+        drop(writer);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// AD-15: `create_new`, `-1`..`-9` on a clash, then give up.
 fn write_export(
     dir: &Path,
@@ -330,8 +344,8 @@ fn write_export(
             .create_new(true)
             .open(&path)
         {
-            Ok(mut file) => {
-                if file.write_all(bytes).is_err() {
+            Ok(file) => {
+                if write_file(&path, file, bytes).is_err() {
                     return ExportOutcome::SaveFailed;
                 }
                 return ExportOutcome::Saved {
