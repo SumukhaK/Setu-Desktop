@@ -515,6 +515,50 @@ input::placeholder {
 input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+select {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+}
+select[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.table-wrap {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+th {
+  color: var(--muted);
+  font-size: 12px;
+}
+.audit-anchor {
+  border-top: 3px solid var(--accent);
+}
+.audit-events {
+  margin-top: 16px;
+}
+.audit-anchor select {
+  margin-top: 4px;
+  width: min(220px, 100%);
+}
+.audit-anchor label {
+  display: block;
+  font-size: 12px;
+  font-weight: 670;
+}
 .error-message {
   margin: 6px 0 9px;
   color: var(--danger);

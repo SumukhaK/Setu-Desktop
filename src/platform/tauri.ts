@@ -12,6 +12,12 @@ import type {
 } from "../features/devices/devicesPort";
 import type { DoctorOutcome, DiagnosticsPort } from "../features/diagnostics/diagnosticsPort";
 import type {
+  AuditOutcome,
+  AuditPort,
+  ExportInput,
+  ExportOutcome,
+} from "../features/audit/auditPort";
+import type {
   ApplyOutcome,
   SettingsInput,
   SettingsPort,
@@ -31,6 +37,15 @@ export const tauriDaemonPort: DaemonPort = {
     return listen<DaemonStatus>("daemon-status", (event) => {
       onStatus(event.payload);
     });
+  },
+};
+
+export const tauriAuditPort: AuditPort = {
+  status() {
+    return invoke<AuditOutcome>("audit_status");
+  },
+  export(input: ExportInput) {
+    return invoke<ExportOutcome>("audit_export", { input });
   },
 };
 

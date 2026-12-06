@@ -1,7 +1,18 @@
 import type { ReactNode } from "react";
 
 export type IconName =
-  "grid" | "phone" | "laptop" | "plus" | "link" | "unlink" | "terminal" | "settings" | "monitor";
+  | "grid"
+  | "phone"
+  | "laptop"
+  | "plus"
+  | "link"
+  | "unlink"
+  | "terminal"
+  | "settings"
+  | "report"
+  | "inbox"
+  | "shield"
+  | "monitor";
 
 const paths: Record<IconName, ReactNode> = {
   grid: (
@@ -31,6 +42,14 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="m10 3-.5 2.5-2 .9-2.3-1.1-2 3.4 1.9 1.8v2.9l-1.9 1.8 2 3.4 2.3-1.1 2 .9.5 2.6h4l.5-2.6 2-.9 2.3 1.1 2-3.4-1.9-1.8v-2.9l1.9-1.8-2-3.4-2.3 1.1-2-.9L14 3z" />
       <circle cx="12" cy="12" r="2.5" />
+    </>
+  ),
+  report: <path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6" />,
+  inbox: <path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />,
+  shield: (
+    <>
+      <path d="M12 22s7-4 7-10V5l-7-3-7 3v7c0 6 7 10 7 10Z" />
+      <path d="m9 12 2 2 4-4" />
     </>
   ),
   monitor: (

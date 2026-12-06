@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DevicesPage } from "./app/DevicesPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
+import { AuditPage } from "./features/audit/AuditPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { QuitConfirm } from "./app/QuitConfirm";
 import { Shell } from "./app/Shell";
@@ -12,6 +13,7 @@ import type { DaemonPort } from "./daemon/status";
 import type { AdbPort } from "./features/adb/adbStatus";
 import { useAdbStatus } from "./features/adb/useAdbStatus";
 import type { DevicesPort } from "./features/devices/devicesPort";
+import type { AuditPort } from "./features/audit/auditPort";
 import type { DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { SettingsPort } from "./features/settings/settingsPort";
 import type { PairPort } from "./features/pair/pairPort";
@@ -40,6 +42,7 @@ export function App({
   windowPort,
   diagnosticsPort,
   settingsPort,
+  auditPort,
 }: {
   port: DaemonPort;
   hubPort: SessionHubPort;
@@ -53,6 +56,7 @@ export function App({
   windowPort?: WindowPort;
   diagnosticsPort?: DiagnosticsPort;
   settingsPort?: SettingsPort;
+  auditPort?: AuditPort;
 }) {
   const stopPort = sessionPort ?? noSessionPort;
   const targetClipboard = clipboard ?? noClipboard;
@@ -71,6 +75,9 @@ export function App({
   const items: Page[] = ["workspace"];
   if (devicesPort !== undefined) {
     items.push("devices");
+  }
+  if (auditPort !== undefined) {
+    items.push("audit");
   }
   if (diagnosticsPort !== undefined) {
     items.push("diagnostics");
@@ -192,6 +199,8 @@ export function App({
         devicesPort !== undefined ? (
           <DevicesPage port={devicesPort} liveDeviceIds={live.map((session) => session.deviceId)} />
         ) : null
+      ) : page === "audit" && auditPort !== undefined ? (
+        <AuditPage port={auditPort} />
       ) : page === "diagnostics" && diagnosticsPort !== undefined ? (
         <DiagnosticsPage port={diagnosticsPort} clipboard={targetClipboard} />
       ) : page === "settings" && settingsPort !== undefined ? (
