@@ -297,4 +297,11 @@ mod tests {
         let adjacent = format!("x{token}x");
         assert_eq!(redact(&adjacent), adjacent);
     }
+
+    #[test]
+    fn jwt_rule_runs_before_six_digit_masking() {
+        assert_eq!(redact("eyJa.eyJb.abc123456xyz"), "[redacted-jwt]");
+        let url = format!("https://{}:{}@host/x", "alice", "pw");
+        assert_eq!(redact(&url), "https://[redacted]@host/x");
+    }
 }
