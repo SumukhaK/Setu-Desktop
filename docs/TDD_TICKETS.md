@@ -27,8 +27,8 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-10 · Android 11+ debugger pairing · Done in [#37](https://github.com/SumukhaK/Setu-Desktop/pull/37) (behind `VITE_SETU_ADB_PAIR=1`)
 - [x] DT-11 · Diagnostics · Done in [#39](https://github.com/SumukhaK/Setu-Desktop/pull/39)
 - [x] DT-12 · Settings: relay, pin, proxy · Done in [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) (reviewer fix [#42](https://github.com/SumukhaK/Setu-Desktop/pull/42))
-- [ ] UK-05 · Small review nits (redact order, pairing-port hint)
-- [ ] DT-13 · This Computer's Audit Log
+- [ ] UK-05 · Small review nits (redact order, pairing-port hint, BOM, audit page)
+- [x] DT-13 · This Computer's Audit Log · Done in [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44)
 - [ ] DT-14 · Corporate sign-in and token rotation
 - [ ] DT-15 · Corporate device directory
 - [ ] DT-16 · Corporate recovery and end states
@@ -263,6 +263,7 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Tests first:** P15 (verified, unverified, tampered; warnings visible; a read error never shows Verified).
 - **SDK binding:** `audit.verify` → `ChainStatus {valid, anchor, broken_at?, problem?, warnings?}`; `audit.report {format, since?, until?, include_events?}`; `-32021 audit_disabled` → "Audit is off for this workspace".
 - **Note (2026-12-05):** the daemon's `--audit` default is `auto` (corporate only) and `DaemonConfig` passes no `--audit`, so in Solo this page shows the disabled state; a Solo audit toggle is a later product decision. Integrity is decided in Rust (`commands/audit.rs`, `integrity_of`). AD-15: no file picker yet; exports go to the Downloads folder as `setu-audit-<unix>[-tampered].<ext>`. The real-daemon e2e job gains an audit test (`--audit on`: verified, unverified without the key, tampered anchor).
+- **Review (2026-12-06, #44):** no blocking bugs; merged as is. Nits for UK-05: the Coverage `<dl>` has no styling (labels and values stack), the "Report saved" line renders under the anchor card instead of under the heading, a failed `write_all` leaves a partial file in Downloads (remove it before returning `SaveFailed`), and warnings are keyed by text (duplicates collide).
 
 ### DT-14 · Corporate sign-in and token rotation
 - **Files:** `src-tauri/src/identity/oidc.rs` (system browser, Authorization Code + PKCE, loopback redirect), `issuer_client.rs` (calls your org token service with `identity.public_key`), `token_file.rs` (atomic write, 0600), `src/features/corporate/SignIn.tsx`.
@@ -356,13 +357,14 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 
 ---
 
-### UK-05 · Small review nits (DT-10, DT-11, DT-12)
+### UK-05 · Small review nits (DT-10, DT-11, DT-12, DT-13)
 - **When:** any time after DT-12; small, one PR.
-- **Files:** `src-tauri/src/log/redact.rs`, `src/features/pair-adb/PairAdbDialog.tsx`, `src/features/settings/SettingsPage.tsx`, plus the matching tests.
+- **Files:** `src-tauri/src/log/redact.rs`, `src/features/pair-adb/PairAdbDialog.tsx`, `src/features/settings/SettingsPage.tsx`, the DT-13 files in item 4, plus the matching tests.
 - **Tests first:**
   1. `redact()` runs the URL-userinfo and JWT rules before the pairing-code, 6-digit and JSON rules, so `eyJa.eyJb.abc123456xyz` becomes exactly `[redacted-jwt]` (DT-11 review nit).
   2. The pairing-port field shows the hint "Leave empty to let the phone find it." (DT-10 review nit).
   3. Remove the UTF-8 BOM at the start of `SettingsPage.tsx` (DT-12 review nit; no test needed).
+  4. DT-13 nits: style the Coverage `<dl>` as a two-column grid, show the export result under the page heading, delete a partly written export before returning `SaveFailed`, and key warnings by index (`src/features/audit/AuditPage.tsx`, `src-tauri/src/commands/audit.rs`, `src/styles/app.css`).
 
 ## 6. Setu-mobile tickets (in order)
 
