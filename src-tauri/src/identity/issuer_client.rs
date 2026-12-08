@@ -31,13 +31,9 @@ pub async fn exchange(
     if response.status() != reqwest::StatusCode::OK {
         return Err(IssuerError::IssuerRejected);
     }
-    let bytes = response
-        .bytes()
+    let bytes = crate::identity::read_body(response)
         .await
-        .map_err(|_| IssuerError::IssuerRejected)?;
-    if bytes.len() > crate::identity::MAX_BODY_BYTES {
-        return Err(IssuerError::IssuerRejected);
-    }
+        .ok_or(IssuerError::IssuerRejected)?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| IssuerError::IssuerRejected)?;
     value

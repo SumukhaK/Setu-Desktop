@@ -190,7 +190,7 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'%' if index + 2 <= bytes.len() => {
+            b'%' if index + 3 <= bytes.len() => {
                 let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
                 if let Ok(byte) = u8::from_str_radix(hex, 16) {
                     out.push(byte);
@@ -275,13 +275,9 @@ async fn post_tokens(
     if !response.status().is_success() {
         return Err(OidcError::IssuerRejected);
     }
-    let body = response
-        .bytes()
+    let body = crate::identity::read_body(response)
         .await
-        .map_err(|_| OidcError::IssuerRejected)?;
-    if body.len() > crate::identity::MAX_BODY_BYTES {
-        return Err(OidcError::IssuerRejected);
-    }
+        .ok_or(OidcError::IssuerRejected)?;
     let parsed: TokenResponse =
         serde_json::from_slice(&body).map_err(|_| OidcError::IssuerRejected)?;
     let id_token = parsed

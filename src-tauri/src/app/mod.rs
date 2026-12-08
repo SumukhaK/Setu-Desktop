@@ -268,48 +268,34 @@ mod shell {
         })
         .await;
 
-        match &result.outcome {
-            SignInOutcome::SignedIn {
-                subject,
-                expires_at,
-            }
-            | SignInOutcome::SaveFailed {
-                subject,
-                expires_at,
-            } => {
-                {
-                    let mut status = lock_corporate(&state);
-                    status.signed_in = Some(corporate::SignedIn {
-                        subject: subject.clone(),
-                        expires_at: expires_at.clone(),
-                    });
-                    status.needs_sign_in = false;
-                    status.problem = None;
-                }
-                *state
-                    .corporate_subject
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(subject.clone());
-                start_rotation_for(&app, &state, &result);
-            }
-            SignInOutcome::Expired => {
-                let mut status = lock_corporate(&state);
-                status.signed_in = None;
-                status.needs_sign_in = true;
-                status.problem = Some(Problem::Expired);
-            }
-            SignInOutcome::InvalidToken | SignInOutcome::CredentialRejected => {
-                let mut status = lock_corporate(&state);
-                status.signed_in = None;
-                status.needs_sign_in = true;
-                status.problem = Some(Problem::InvalidToken);
-            }
-            SignInOutcome::DifferentSubject => {
-                let mut status = lock_corporate(&state);
-                status.signed_in = None;
-                status.needs_sign_in = true;
-            }
-            _ => {}
+        let (prior_signed_in, prior_needs_sign_in, prior_problem) = {
+            let status = lock_corporate(&state);
+            (
+                status.signed_in.clone(),
+                status.needs_sign_in,
+                status.problem,
+            )
+        };
+        let update = corporate::apply_sign_in_outcome(
+            prior_signed_in.as_ref(),
+            prior_needs_sign_in,
+            prior_problem,
+            &result.outcome,
+        );
+        {
+            let mut status = lock_corporate(&state);
+            status.signed_in = update.signed_in;
+            status.needs_sign_in = update.needs_sign_in;
+            status.problem = update.problem;
+        }
+        if let SignInOutcome::SignedIn { subject, .. } | SignInOutcome::SaveFailed { subject, .. } =
+            &result.outcome
+        {
+            *state
+                .corporate_subject
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(subject.clone());
+            start_rotation_for(&app, &state, &result);
         }
         publish_corporate(&app, &state);
         Ok(result.outcome)

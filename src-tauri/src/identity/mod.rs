@@ -11,6 +11,25 @@ pub mod token_file;
 /// HTTP responses are read whole, but never beyond this size.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
+/// Read a response body with a hard cap: a declared or streamed body larger
+/// than [`MAX_BODY_BYTES`] is rejected before it is buffered.
+pub async fn read_body(mut response: reqwest::Response) -> Option<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_BODY_BYTES as u64)
+    {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_BODY_BYTES {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
+}
+
 /// One HTTP client for every identity request: a 15 s timeout and no redirects.
 pub fn http_client() -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()

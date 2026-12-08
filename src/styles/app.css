@@ -900,3 +900,11 @@ th {
   margin-top: 10px;
   color: var(--muted);
 }
+
+.signed-in-notice {
+  display: grid;
+  gap: 8px;
+}
+.signed-in-notice p {
+  margin: 0;
+}
