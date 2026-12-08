@@ -29,7 +29,7 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-12 · Settings: relay, pin, proxy · Done in [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) (reviewer fix [#42](https://github.com/SumukhaK/Setu-Desktop/pull/42))
 - [x] UK-05 · Small review nits (redact order, pairing-port hint, BOM, audit page) · Done in [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46)
 - [x] DT-13 · This Computer's Audit Log · Done in [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44)
-- [ ] DT-14 · Corporate sign-in and token rotation
+- [x] DT-14 · Corporate sign-in and token rotation · Done in [#50](https://github.com/SumukhaK/Setu-Desktop/pull/50) (review fixes [#51](https://github.com/SumukhaK/Setu-Desktop/pull/51))
 - [ ] DT-15 · Corporate device directory
 - [ ] DT-16 · Corporate recovery and end states
 - [ ] DT-17 · Packaging and daemon sidecar
@@ -266,6 +266,7 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Review (2026-12-06, #44):** no blocking bugs; merged as is. Nits for UK-05: the Coverage `<dl>` has no styling (labels and values stack), the "Report saved" line renders under the anchor card instead of under the heading, a failed `write_all` leaves a partial file in Downloads (remove it before returning `SaveFailed`), and warnings are keyed by text (duplicates collide).
 
 ### DT-14 · Corporate sign-in and token rotation
+- **Done:** [#50](https://github.com/SumukhaK/Setu-Desktop/pull/50), review fixes [#51](https://github.com/SumukhaK/Setu-Desktop/pull/51). Profile validation (`wss` + pin), OIDC code+PKCE in the system browser, native `identity.public_key` → org token service → `auth.set_token` → atomic identity file, 2 s rotation, restart-based switch, typed `token_updated` (no `token_id`) and `identity_rejected`. #51 fixed a callback `%` panic, the 64 KiB streamed cap, P12 status retention on a rejected sign-in, and the save-failed notice. Manual fake-IdP/browser check pending.
 - **Files:** `src-tauri/src/identity/{oidc,issuer_client,token_file,profile,rotation}.rs`, `src-tauri/src/commands/corporate.rs`, `src-tauri/src/store/workspace.rs`, `src-tauri/src/events/model.rs`, `src-tauri/src/app/mod.rs`, `src/features/corporate/{SignIn,WorkspaceSwitch,corporatePort}.tsx`, the shell/UI wiring and the e2e/CI build.
 - **Boundary:** OIDC tokens and Setu JWTs stay in Rust. `SignIn.tsx` only asks native code to start SSO and learns of the rotation from the forwarded `token_updated` event; `auth.set_token` and `identity.public_key` are not callable from the UI (SCREENS "Prototype RPC boundary"). The page-visible `token_updated` carries `subject`/`expires_at` only; `token_id` is dropped at the bridge (AD-11).
 - **Tests first:** P12 (rewritten), P01 (fresh install opens Solo; corporate entry is D01), D01 corporate entry, P11 `-32015`/`-32016` → SSO.

@@ -2,7 +2,7 @@
 
 Read this first. It replaces a repo scan. Keep it under 150 lines; update it in every post-merge ritual.
 
-Last updated: 2026-12-08 · main @ `07021ee` (DT-14 prompt revised after the SDK/repo audit) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
+Last updated: 2026-12-09 · main @ `fdb389e` (DT-14 merged + review fixes) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
 
 ## Pipeline
 
@@ -41,7 +41,7 @@ src/                                   React UI (Vite root; AD-9)
 src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (default-run) + bin `fake-setu-daemon`
   Cargo.toml Cargo.lock build.rs       build.rs: tauri_build + Windows test manifest / WebView2Loader.dll copy (GNU)
   tauri.conf.json capabilities/ icons/ one "main" window "Setu", strict CSP (+ dev-only devCsp, UK-02), bundle inactive, no externalBin
-  src/lib.rs                           pub mod adb; app; commands; daemon; events; rpc; store;
+  src/lib.rs                           pub mod adb; app; commands; daemon; events; identity; rpc; store;
   src/app/mod.rs tray.rs               #[cfg(not(test))] shell: single-instance, close→hide, window_hide, app_quit (QuitLatch, end sessions ≤5 s, Supervisor::stop, exit); tray Show/Quit, show_main = restore + hub.resync()
   src/app/status.rs                    AppStatus, status_of, resolve_daemon_path, resolve_relay (+ unit tests)
   src/adb/protocol.rs                  encode_request, FrameReader (4-hex framing), parse_device_list, is_loopback_serial
@@ -54,14 +54,15 @@ src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (
   src/commands/session.rs quit.rs pair_adb.rs  PairingCode/AdbPairCode (no Debug), ConnectOutcome, PendingConnect slot shared by connect, connect-by-id and pair_adb, StopOutcome; quit: end_all_sessions → QuitOutcome, QuitLatch; pair_adb → PairAdbOutcome (never sends adb_path, drops output)
   tests/e2e_real_daemon.rs            real relay + phone agent + daemon; skips without SETU_E2E_BIN_DIR. Hold one adb_addr stream open across an outage: path events are per tunnel
   tests/session_commands.rs quit_commands.rs  12 + 8 tests (pairing P02/P19, stop P17, no code leak; Quit ends all, latch)
-  src/events/model.rs                  SessionInfo, HubEvent (10-type allowlist incl. audit_session_start), HubMessage, parse_notification, parse_session_list
+  src/events/model.rs                  SessionInfo, HubEvent (12-type allowlist incl. audit_session_start, token_updated with no token_id, identity_rejected), HubMessage, parse_notification, parse_session_list
   src/events/gate.rs                   ResyncGate: epoch, Live | Resyncing{buffer, again}
   src/events/hub.rs                    EventHub task: dedicated connection, subscribe → list → ordered forward, 1 s retry; tests/event_hub.rs: 9 (wire order, P21, P18, P17, close, auth)
   src/rpc/framing.rs client.rs         encode(), LineDecoder (1 MiB cap); RpcClient, Notification, VersionInfo
   src/rpc/errors.rs                    SetuError, from_error_object(); tests/rpc_client.rs: 13 (order, busy, notifications, disconnect, drop)
   tests/support/fake_daemon.rs fake_setu_daemon.rs  FakeDaemon (in-process JSON-RPC on 127.0.0.1:0); [[bin]] fake-setu-daemon (FAKE_DAEMON_EXIT_AFTER_MS, _NO_READY, _ARGS_FILE)
   src/daemon/workspace.rs              Workspace (Solo | Corporate{org_slug}), state_dir(), attach record r/w (AD-7)
-  src/daemon/config.rs                 DaemonConfig + CorporateFlags, to_args() (no Debug: proxy creds)
+  src/daemon/config.rs                 DaemonConfig + CorporateFlags, to_args() (no Debug: proxy creds); relay/pin validators
+  src/identity/ corporate.rs workspace.rs  profile (wss+64-hex pin), OIDC PKCE/loopback, issuer client, 0600 token file, rotation; corporate_status/sign_in/switch + apply_sign_in_outcome; persisted Solo|Corporate choice
   src/daemon/ready_line.rs             parse() daemon_ready: loopback listen, version >= 1.1.0
   src/daemon/supervisor.rs             Supervisor: attach-or-spawn, auth, restart backoff, Failed after 5, stop(), restart_with (DT-12)
   tests/daemon_supervisor.rs           9 supervisor tests (P18 spawn/attach/stale/crash/timeout, P17 stop/drop/runtime shutdown, non-loopback record); tests/pair_adb_commands.rs (DT-10)
@@ -129,8 +130,8 @@ docs/  JOURNEYS SCREENS TDD_TICKETS CODEBASE_MEMORY prompts/ previews/ walkthrou
 
 | Ticket | PR | Summary |
 | --- | --- | --- |
-| DT-01 | [#3](https://github.com/SumukhaK/Setu-Desktop/pull/3) | JSON-RPC client core, full error table, framing, busy retry, FakeDaemon. One review round (connection leak on drop, fixed). |
-| DT-02 | [#6](https://github.com/SumukhaK/Setu-Desktop/pull/6) | Daemon supervisor, workspaces, attach record, ready line, fake daemon bin. One review round (`kill_on_drop` broke P17; token could go to a non-loopback record). |
+| DT-14 | [#50](https://github.com/SumukhaK/Setu-Desktop/pull/50) [#51](https://github.com/SumukhaK/Setu-Desktop/pull/51) | Corporate workspace: validated profile (`wss` + pin), OIDC code+PKCE in the system browser, native `identity.public_key` → token service → `auth.set_token` → atomic identity file, rotation, restart-based switch, typed `token_updated` (no `token_id`) and `identity_rejected`. Review fixes #51: callback `%` panic, 64 KiB streamed cap, P12 status retention, save-failed notice. Manual browser check pending. |
+| DT-01, DT-02 | [#3](https://github.com/SumukhaK/Setu-Desktop/pull/3) [#6](https://github.com/SumukhaK/Setu-Desktop/pull/6) | JSON-RPC client core, full error table, framing, busy retry, FakeDaemon (one review round: connection leak on drop). Daemon supervisor, workspaces, attach record, ready line, fake daemon bin (one review round: `kill_on_drop` broke P17; token could go to a non-loopback record). |
 | UK-05 | [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46) | Seven nits: redact order (URL/JWT first), pairing-port hint, Settings BOM removed, Coverage detail-list, export result under the heading, warnings keyed by index, partial export removed on write/flush failure. No review round. |
 | DT-13 | [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44) | Audit log: `integrity_of` in Rust (only valid + anchor verified is Verified), Coverage summary, export to Downloads (AD-15), real-daemon e2e with `--audit on`. No review round; UK-05 fixed its four nits. |
 | DT-12 | [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) | Settings (name, relay, pin, proxy), Rust validator, `restart_with`, restart confirm. Reviewer fix #42: `load` dropped a pin saved for the built-in wss relay; UK-05 removed the BOM. |
@@ -144,6 +145,6 @@ docs/  JOURNEYS SCREENS TDD_TICKETS CODEBASE_MEMORY prompts/ previews/ walkthrou
 | DT-03a..DT-07 | [#11](https://github.com/SumukhaK/Setu-Desktop/pull/11) [#13](https://github.com/SumukhaK/Setu-Desktop/pull/13) [#15](https://github.com/SumukhaK/Setu-Desktop/pull/15) [#17](https://github.com/SumukhaK/Setu-Desktop/pull/17) [#19](https://github.com/SumukhaK/Setu-Desktop/pull/19) [#21](https://github.com/SumukhaK/Setu-Desktop/pull/21) | Tauri shell + status strip; event hub (resync gate, allowlist) + session store; pairing dialog + `call_cancellable`; ADB watcher + `adb connect`; session card + Disconnect; rejoin banners. No review rounds; gates re-run on Linux; `session.list` empty is `[]`. |
 
 ## Open items
-- Active ticket: DT-14 · Corporate sign-in and token rotation (prompt revised 2026-12-08 after the SDK/repo audit; branch `feature/DT-14-corporate-sign-in`). Solo shows "Audit is off" on the Audit page (daemon `--audit auto` = corporate only); SDK ships `genadb-testidp` for DT-14's e2e, and a corporate daemon starts with an empty identity file so `identity.public_key` is readable before any token. 2026-12-08 cross-device pass (main @ `76c6ad9`): desktop paired with Setu mobile on a POCO F1 (Android 10, `dev-4OrH8376`) through a Solo relay on `192.168.1.5:7000`; session live and the outage lost banner appeared, but ADB attach is blocked by the phone's "Wireless debugging unreachable" warning (mobile-side gap).
+- Active ticket: DT-15 · Corporate device directory (prompt not issued). DT-14 is merged (#50, review fixes #51): profile + SSO/PKCE + identity-file rotation + restart-based workspace switch; the page-visible `token_updated` carries no `token_id`; an attached daemon survives a switch (SDK ask §7 item 5), and corporate sign-out is still unowned. The manual fake-IdP/system-browser check was not run; automated coverage is green, and the org token service remains a backend dependency. 2026-12-08 cross-device pass (main @ `76c6ad9`): desktop paired with Setu mobile on a POCO F1 (Android 10, `dev-4OrH8376`) through a Solo relay on `192.168.1.5:7000`; session live and the outage lost banner appeared, but ADB attach is blocked by the phone's "Wireless debugging unreachable" warning (mobile-side gap).
 - Older notes: 2026-11-22 audit (TDD_TICKETS §5a) — UK-01..UK-04 done (#26, #29, #31, #35); v1.1.0 has no shutdown RPC, so an attached daemon survives Quit with no sessions (SDK ask §7 item 5); `session.stop` emits `path_down` just before `session_down`. Design rebase (#8): the phone's session label is **Connected as (unverified)**; the T−5 warning hook has no v1.1.0 source, so native code must never feed it a credential `expires_at`; the page allowlist excludes `auth.set_token` and `identity.public_key` (native only, DT-14).
 - SDK v1.1.1 asks and backend items: TDD_TICKETS.md §7. DT-10 stays behind a flag until the device-lab gate passes. v1.1.0 prints only `daemon_ready` on stdout; if a future daemon writes more, recheck the drain thread on SDK upgrades.
