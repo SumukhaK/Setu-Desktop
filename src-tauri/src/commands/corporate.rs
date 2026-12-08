@@ -129,6 +129,63 @@ impl SignInResult {
     }
 }
 
+/// The status fields a sign-in outcome may change. No secrets.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SignInStatusUpdate {
+    pub signed_in: Option<SignedIn>,
+    pub needs_sign_in: bool,
+    pub problem: Option<Problem>,
+}
+
+/// A rejected new credential never clears a still-valid old token: the daemon
+/// keeps it, so the signed-in subject/expiry stay. Only a failure with no
+/// prior signed-in state is a signed-out state (P12).
+pub fn apply_sign_in_outcome(
+    signed_in: Option<&SignedIn>,
+    needs_sign_in: bool,
+    problem: Option<Problem>,
+    outcome: &SignInOutcome,
+) -> SignInStatusUpdate {
+    match outcome {
+        SignInOutcome::SignedIn {
+            subject,
+            expires_at,
+        }
+        | SignInOutcome::SaveFailed {
+            subject,
+            expires_at,
+        } => SignInStatusUpdate {
+            signed_in: Some(SignedIn {
+                subject: subject.clone(),
+                expires_at: expires_at.clone(),
+            }),
+            needs_sign_in: false,
+            problem: None,
+        },
+        SignInOutcome::Expired => SignInStatusUpdate {
+            signed_in: signed_in.cloned(),
+            needs_sign_in: true,
+            problem: Some(Problem::Expired),
+        },
+        SignInOutcome::InvalidToken | SignInOutcome::CredentialRejected => SignInStatusUpdate {
+            signed_in: signed_in.cloned(),
+            needs_sign_in: true,
+            problem: Some(Problem::InvalidToken),
+        },
+        // The copy comes from the outcome itself; there is no separate code.
+        SignInOutcome::DifferentSubject => SignInStatusUpdate {
+            signed_in: signed_in.cloned(),
+            needs_sign_in: true,
+            problem: None,
+        },
+        _ => SignInStatusUpdate {
+            signed_in: signed_in.cloned(),
+            needs_sign_in,
+            problem,
+        },
+    }
+}
+
 /// The browser could not be opened.
 #[derive(Debug)]
 pub struct BrowserUnavailable;
