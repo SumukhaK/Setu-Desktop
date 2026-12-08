@@ -17,6 +17,23 @@ function enter(code: string, port: string): void {
 }
 
 describe("PairAdbDialog", () => {
+  it("explains the optional discovery port", () => {
+    const pair = vi.fn((): Promise<PairAdbOutcome> =>
+      Promise.resolve({ outcome: "paired", transport: "lan" }),
+    );
+    render(
+      <PairAdbDialog
+        deviceId="pixel-7"
+        port={fakePort(pair)}
+        onClose={vi.fn()}
+        onPaired={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Port (optional)")).toHaveAccessibleDescription(
+      "Leave empty to let the phone find it.",
+    );
+  });
+
   it("rejects malformed code or port without calling pair", () => {
     const pair = vi.fn((): Promise<PairAdbOutcome> =>
       Promise.resolve({ outcome: "paired", transport: "lan" }),

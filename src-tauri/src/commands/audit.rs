@@ -306,6 +306,20 @@ fn extension(format: ReportFormat) -> &'static str {
     }
 }
 
+fn write_file<W: Write>(path: &Path, mut writer: W, bytes: &[u8]) -> std::io::Result<()> {
+    if let Err(error) = writer.write_all(bytes) {
+        drop(writer);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    if let Err(error) = writer.flush() {
+        drop(writer);
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// AD-15: `create_new`, `-1`..`-9` on a clash, then give up.
 fn write_export(
     dir: &Path,
@@ -330,8 +344,8 @@ fn write_export(
             .create_new(true)
             .open(&path)
         {
-            Ok(mut file) => {
-                if file.write_all(bytes).is_err() {
+            Ok(file) => {
+                if write_file(&path, file, bytes).is_err() {
                     return ExportOutcome::SaveFailed;
                 }
                 return ExportOutcome::Saved {
@@ -407,4 +421,51 @@ pub async fn export_report(
         }
     };
     write_export(dir, input.format, tampered, now_unix, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWrite;
+
+    impl Write for FailingWrite {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("write failed"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FailingFlush;
+
+    impl Write for FailingFlush {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("flush failed"))
+        }
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_created_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("setu-audit-1.json");
+        std::fs::write(&path, b"partial").unwrap();
+        assert!(write_file(&path, FailingWrite, b"full").is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_failed_flush_removes_the_created_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("setu-audit-2.json");
+        std::fs::write(&path, b"partial").unwrap();
+        assert!(write_file(&path, FailingFlush, b"full").is_err());
+        assert!(!path.exists());
+    }
 }
