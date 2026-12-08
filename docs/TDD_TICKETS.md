@@ -27,7 +27,7 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-10 · Android 11+ debugger pairing · Done in [#37](https://github.com/SumukhaK/Setu-Desktop/pull/37) (behind `VITE_SETU_ADB_PAIR=1`)
 - [x] DT-11 · Diagnostics · Done in [#39](https://github.com/SumukhaK/Setu-Desktop/pull/39)
 - [x] DT-12 · Settings: relay, pin, proxy · Done in [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) (reviewer fix [#42](https://github.com/SumukhaK/Setu-Desktop/pull/42))
-- [ ] UK-05 · Small review nits (redact order, pairing-port hint, BOM, audit page)
+- [x] UK-05 · Small review nits (redact order, pairing-port hint, BOM, audit page) · Done in [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46)
 - [x] DT-13 · This Computer's Audit Log · Done in [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44)
 - [ ] DT-14 · Corporate sign-in and token rotation
 - [ ] DT-15 · Corporate device directory
@@ -358,6 +358,7 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 ---
 
 ### UK-05 · Small review nits (DT-10, DT-11, DT-12, DT-13)
+- **Done:** [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46) — redact URL/JWT-first, pairing-port hint, Settings BOM, Coverage detail-list, export result under the heading, index-keyed warnings, partial-export cleanup. No review round.
 - **When:** any time after DT-12; small, one PR.
 - **Files:** `src-tauri/src/log/redact.rs`, `src/features/pair-adb/PairAdbDialog.tsx`, `src/features/settings/SettingsPage.tsx`, the DT-13 files in item 4, plus the matching tests.
 - **Tests first:**

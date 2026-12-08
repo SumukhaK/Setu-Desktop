@@ -2,7 +2,7 @@
 
 Read this first. It replaces a repo scan. Keep it under 150 lines; update it in every post-merge ritual.
 
-Last updated: 2026-12-06 · main @ `655a822` (DT-13 merged, UK-05 prompt issued) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
+Last updated: 2026-12-08 · main @ `76c6ad9` (UK-05 merged, DT-14 next) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
 
 ## Pipeline
 
@@ -27,17 +27,17 @@ Last updated: 2026-12-06 · main @ `655a822` (DT-13 merged, UK-05 prompt issued)
 README.md  index.html  styles.css      prototype (fixtures, not app code)
 package.json vite.config.ts tsconfig.json eslint.config.js .prettierrc.json
 src/                                   React UI (Vite root; AD-9)
-  index.html main.tsx App.tsx          App: page state (workspace|devices), hooks + pairing open flag stay here; main.tsx imports styles/app.css
+  index.html main.tsx App.tsx          App: page state (workspace|devices|audit|diagnostics|settings), hooks + pairing open flag stay here; main.tsx imports styles/app.css
   app/                                 Shell (chrome, rail, aria-current nav, focus h1), Icon, WorkspacePage (+ Move to tray), DevicesPage, QuitConfirm, windowLifecycle (WindowPort); styles/app.css = prototype tokens
   daemon/status.ts StatusStrip.tsx     DaemonStatus, DaemonPort, statusLabel(), useDaemonStatus(port); strip is role="status", "Checking…" until first status
   features/adb/                       adbStatus (AdbSnapshot mirror, attachmentOf exact serial, labels), useAdbStatus, SessionAdbLine (+ Connect ADB)
   features/pair/                      codeFormat.parseCodeInput, pairPort (ConnectOutcome mirror, outcomeMessage), PairDialog (draft held in App, unmount cancels a pending connect)
-  features/pair-adb/                  pairAdbPort (PairAdbOutcome mirror, parseAdbPairInput, pairAdbMessage), PairAdbDialog (code local to the dialog; unmount cancels); opened from SessionCard via SessionAdbLine's Pair debugger; flag VITE_SETU_ADB_PAIR=1
+  features/pair-adb/                  pairAdbPort (PairAdbOutcome mirror, parseAdbPairInput, pairAdbMessage), PairAdbDialog (code local to the dialog, port hint; unmount cancels); opened from SessionCard via SessionAdbLine's Pair debugger; flag VITE_SETU_ADB_PAIR=1
   features/devices/                  devicesPort (List/Forget/Nickname outcome mirrors, messages), DeviceList (request counter), DeviceDetail (inline forget confirm)
-  features/diagnostics/ settings/ audit/  DiagnosticsPage (doctor, Copy report); SettingsPage (4 fields, restart confirm, Rust verdict only); AuditPage (anchor card, Coverage, export dialog)
+  features/diagnostics/ settings/ audit/  DiagnosticsPage (doctor, Copy report); SettingsPage (4 fields, restart confirm, Rust verdict only); AuditPage (anchor card, Coverage detail-list, export dialog)
   features/session/                   transport (transportOf path>audit>unknown, transportLabel), StatusStrip, sessionPort (StopOutcome, stopMessage), SessionCard(clock), rejoinMachine (rejoinViewOf, nextWakeAt), RejoinBanner, EndedNotice (UK-03)
   state/                               clock (Clock, systemClock), sessionStore (HubMessage mirrors, pure reduce(state, msg, now)), useSessions(port, clock): subscribe, then resync()
-  platform/tauri.ts                    tauriDaemonPort, tauriSessionHubPort, tauriSessionPort: the only @tauri-apps/api import
+  platform/tauri.ts                    tauriDaemonPort, tauriSessionHubPort, tauriSessionPort, tauriWindowPort, tauriSettingsPort, tauriDiagnosticsPort, tauriAuditPort: the only @tauri-apps/api import
 src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (default-run) + bin `fake-setu-daemon`
   Cargo.toml Cargo.lock build.rs       build.rs: tauri_build + Windows test manifest / WebView2Loader.dll copy (GNU)
   tauri.conf.json capabilities/ icons/ one "main" window "Setu", strict CSP (+ dev-only devCsp, UK-02), bundle inactive, no externalBin
@@ -47,10 +47,10 @@ src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (
   src/adb/protocol.rs                  encode_request, FrameReader (4-hex framing), parse_device_list, is_loopback_serial
   src/adb/track.rs                     watcher: host:track-devices-l, AdbSnapshot Unknown|Down|Up{devices}, backoff 0.5→5 s, never starts adb
   src/adb/connect.rs                   resolve_adb_path (SETU_ADB_PATH|adb), resolve_adb_server (ANDROID_ADB_SERVER_PORT|5037), adb_connect → AdbConnectOutcome; tests: adb_track 7, adb_connect 6 (fake_adb_server, fake-adb bin)
-  src/log/redact.rs                    redact(): NNNN-NNNNNN, 6-digit runs, pairing_code/token/auth_token JSON values, URL userinfo, JWTs (hand-scanned); the one native text choke point
+  src/log/redact.rs                    redact(): URL userinfo, JWTs, NNNN-NNNNNN, 6-digit runs, pairing_code/token/auth_token JSON values (hand-scanned, URL/JWT first); the one native text choke point
   src/store/nicknames.rs settings.rs   NicknameStore (AD-14), normalize_nickname; SettingsStore (desktop-settings.json, load(fallback_relay) re-validates, bad → default)
   src/commands/settings.rs            SettingsInput/ConnectionSettings (no Debug), validate (the one validator), build_config, settings_view, apply_settings → ApplyOutcome
-  src/commands/devices.rs              DeviceRow, List/Forget/NicknameOutcome, valid_device_id, list_devices, forget_device, set_nickname; diagnostics.rs: DoctorOutcome, run_doctor (30 s, all strings redacted); audit.rs: integrity_of, audit_status → AuditOutcome, export_report → ExportOutcome (AD-15)
+  src/commands/devices.rs              DeviceRow, List/Forget/NicknameOutcome, valid_device_id, list_devices, forget_device, set_nickname; diagnostics.rs: DoctorOutcome, run_doctor (30 s, all strings redacted); audit.rs: integrity_of, audit_status → AuditOutcome, export_report → ExportOutcome (AD-15, write_file removes a partial export)
   src/commands/session.rs quit.rs pair_adb.rs  PairingCode/AdbPairCode (no Debug), ConnectOutcome, PendingConnect slot shared by connect, connect-by-id and pair_adb, StopOutcome; quit: end_all_sessions → QuitOutcome, QuitLatch; pair_adb → PairAdbOutcome (never sends adb_path, drops output)
   tests/e2e_real_daemon.rs            real relay + phone agent + daemon; skips without SETU_E2E_BIN_DIR. Hold one adb_addr stream open across an outage: path events are per tunnel
   tests/session_commands.rs quit_commands.rs  12 + 8 tests (pairing P02/P19, stop P17, no code leak; Quit ends all, latch)
@@ -131,10 +131,11 @@ docs/  JOURNEYS SCREENS TDD_TICKETS CODEBASE_MEMORY prompts/ previews/ walkthrou
 | --- | --- | --- |
 | DT-01 | [#3](https://github.com/SumukhaK/Setu-Desktop/pull/3) | JSON-RPC client core, full error table, framing, busy retry, FakeDaemon. One review round (connection leak on drop, fixed). |
 | DT-02 | [#6](https://github.com/SumukhaK/Setu-Desktop/pull/6) | Daemon supervisor, workspaces, attach record, ready line, fake daemon bin. One review round (`kill_on_drop` broke P17; token could go to a non-loopback record). |
-| DT-13 | [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44) | Audit log: `integrity_of` in Rust (only valid + anchor verified is Verified), Coverage summary, export to Downloads (AD-15), real-daemon e2e with `--audit on`. No review round. Nits (UK-05): Coverage `<dl>` unstyled, saved line sits under the anchor card, a failed write leaves a partial file, warnings keyed by text. |
-| DT-12 | [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) | Settings (name, relay, pin, proxy), Rust validator, `restart_with`, restart confirm. Reviewer fix #42: `load` dropped a pin saved for the built-in wss relay. Nit (UK-05): BOM in SettingsPage.tsx. |
-| DT-11 | [#39](https://github.com/SumukhaK/Setu-Desktop/pull/39) | Diagnostics page: `doctor` RPC with 30 s timeout, redact gains URL-userinfo and JWT rules, generic unknown checks, Run again, Copy report. No review round. Nit (UK-05): redact runs 6-digit masking before the JWT rule. |
-| DT-10 | [#37](https://github.com/SumukhaK/Setu-Desktop/pull/37) | Android 11+ `session.pair_adb` behind `VITE_SETU_ADB_PAIR=1`, shared pending slot, `log/redact.rs`. No review round. Nit: the port field lacks the JOURNEYS hint "Leave empty to let the phone find it". |
+| UK-05 | [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46) | Seven nits: redact order (URL/JWT first), pairing-port hint, Settings BOM removed, Coverage detail-list, export result under the heading, warnings keyed by index, partial export removed on write/flush failure. No review round. |
+| DT-13 | [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44) | Audit log: `integrity_of` in Rust (only valid + anchor verified is Verified), Coverage summary, export to Downloads (AD-15), real-daemon e2e with `--audit on`. No review round; UK-05 fixed its four nits. |
+| DT-12 | [#41](https://github.com/SumukhaK/Setu-Desktop/pull/41) | Settings (name, relay, pin, proxy), Rust validator, `restart_with`, restart confirm. Reviewer fix #42: `load` dropped a pin saved for the built-in wss relay; UK-05 removed the BOM. |
+| DT-11 | [#39](https://github.com/SumukhaK/Setu-Desktop/pull/39) | Diagnostics page: `doctor` RPC with 30 s timeout, redact gains URL-userinfo and JWT rules, generic unknown checks, Run again, Copy report. No review round; UK-05 moved URL/JWT ahead of the digit rules. |
+| DT-10 | [#37](https://github.com/SumukhaK/Setu-Desktop/pull/37) | Android 11+ `session.pair_adb` behind `VITE_SETU_ADB_PAIR=1`, shared pending slot, `log/redact.rs`. No review round; UK-05 added the port hint. |
 | UK-04 | [#35](https://github.com/SumukhaK/Setu-Desktop/pull/35) | Seven nits: rejected invokes caught (PairDialog, DeviceList, DeviceDetail), RejoinBanner re-arms on tick, hub `Unavailable` once per generation, build.rs finds `$PROFILE` by name, PairDialog draft lives in App and unmount cancels a pending connect, tray left click restores only, Quit retry. No review round. |
 | DT-09 | [#33](https://github.com/SumukhaK/Setu-Desktop/pull/33) | Tray (Show/Quit), close hides, restore resyncs, Quit confirm in UI then `end_all_sessions` + `Supervisor::stop()`. No review round; builder caught the prompt's `-32012` error (`-32012` = NotPaired, `-32020` = NoSession). |
 | UK-03 | [#31](https://github.com/SumukhaK/Setu-Desktop/pull/31) | Solo end-state notices (peer_closed + reason, expired, abnormal), Dismiss kept in App, manual Reconnect via `DevicesPort.connect`, notice hides once the device is live again. No review round. |
@@ -143,8 +144,6 @@ docs/  JOURNEYS SCREENS TDD_TICKETS CODEBASE_MEMORY prompts/ previews/ walkthrou
 | DT-03a..DT-07 | [#11](https://github.com/SumukhaK/Setu-Desktop/pull/11) [#13](https://github.com/SumukhaK/Setu-Desktop/pull/13) [#15](https://github.com/SumukhaK/Setu-Desktop/pull/15) [#17](https://github.com/SumukhaK/Setu-Desktop/pull/17) [#19](https://github.com/SumukhaK/Setu-Desktop/pull/19) [#21](https://github.com/SumukhaK/Setu-Desktop/pull/21) | Tauri shell + status strip; event hub (resync gate, allowlist) + session store; pairing dialog + `call_cancellable`; ADB watcher + `adb connect`; session card + Disconnect; rejoin banners. No review rounds; gates re-run on Linux; `session.list` empty is `[]`. |
 
 ## Open items
-
-- Active ticket: UK-05 · review nits from DT-10..DT-13 (prompt issued 2026-12-06, branch `feature/UK-05-review-nits`). Next: DT-14 · Corporate sign-in. Solo shows "Audit is off" on the Audit page (daemon `--audit auto` = corporate only). SDK ships `genadb-testidp` (test IdP: policy + EdDSA tokens) for DT-14's e2e; a corporate daemon starts with an empty identity file, so `identity.public_key` is readable before any token.
-- 2026-11-22 audit (TDD_TICKETS §5a): UK-01..UK-04 all done (#26, #29, #31, #35). v1.1.0 has no shutdown RPC: an attached daemon survives Quit with no sessions (SDK ask §7 item 5). The merged Rust core passed a live run against daemon v1.1.0; `session.stop` emits `path_down` just before `session_down`.
-- Design rebase merged (#8): the phone's session label is now shown as **Connected as (unverified)** (peerLabel may be the desktop label, corporate user or key fingerprint). The T−5 minute warning hook (`setuDesktopSessionDeadline`) has no v1.1.0 source: native tickets must never feed it a credential `expires_at`. The page allowlist excludes `auth.set_token` and `identity.public_key` (native only, DT-14).
-- SDK v1.1.1 asks and backend items: TDD_TICKETS.md §7. DT-10 stays behind a flag until the device-lab gate there passes. v1.1.0 prints only `daemon_ready` on stdout; if a future daemon writes more, recheck the drain thread on SDK upgrades.
+- Active ticket: DT-14 · Corporate sign-in and token rotation (next; prompt not issued yet). Solo shows "Audit is off" on the Audit page (daemon `--audit auto` = corporate only); SDK ships `genadb-testidp` for DT-14's e2e, and a corporate daemon starts with an empty identity file so `identity.public_key` is readable before any token. 2026-12-08 cross-device pass (main @ `76c6ad9`): desktop paired with Setu mobile on a POCO F1 (Android 10, `dev-4OrH8376`) through a Solo relay on `192.168.1.5:7000`; session live and the outage lost banner appeared, but ADB attach is blocked by the phone's "Wireless debugging unreachable" warning (mobile-side gap).
+- Older notes: 2026-11-22 audit (TDD_TICKETS §5a) — UK-01..UK-04 done (#26, #29, #31, #35); v1.1.0 has no shutdown RPC, so an attached daemon survives Quit with no sessions (SDK ask §7 item 5); `session.stop` emits `path_down` just before `session_down`. Design rebase (#8): the phone's session label is **Connected as (unverified)**; the T−5 warning hook has no v1.1.0 source, so native code must never feed it a credential `expires_at`; the page allowlist excludes `auth.set_token` and `identity.public_key` (native only, DT-14).
+- SDK v1.1.1 asks and backend items: TDD_TICKETS.md §7. DT-10 stays behind a flag until the device-lab gate passes. v1.1.0 prints only `daemon_ready` on stdout; if a future daemon writes more, recheck the drain thread on SDK upgrades.
