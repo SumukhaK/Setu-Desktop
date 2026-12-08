@@ -2,7 +2,7 @@
 
 Read this first. It replaces a repo scan. Keep it under 150 lines; update it in every post-merge ritual.
 
-Last updated: 2026-12-08 · main @ `76c6ad9` (UK-05 merged, DT-14 next) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
+Last updated: 2026-12-08 · main @ `7340072` (UK-05 ritual merged, DT-14 prompt issued) · SDK baseline: Setu-SDK v1.1.0 (`SumukhaK/Setu` tag `v1.1.0`, commit `921aded`)
 
 ## Pipeline
 
@@ -144,6 +144,6 @@ docs/  JOURNEYS SCREENS TDD_TICKETS CODEBASE_MEMORY prompts/ previews/ walkthrou
 | DT-03a..DT-07 | [#11](https://github.com/SumukhaK/Setu-Desktop/pull/11) [#13](https://github.com/SumukhaK/Setu-Desktop/pull/13) [#15](https://github.com/SumukhaK/Setu-Desktop/pull/15) [#17](https://github.com/SumukhaK/Setu-Desktop/pull/17) [#19](https://github.com/SumukhaK/Setu-Desktop/pull/19) [#21](https://github.com/SumukhaK/Setu-Desktop/pull/21) | Tauri shell + status strip; event hub (resync gate, allowlist) + session store; pairing dialog + `call_cancellable`; ADB watcher + `adb connect`; session card + Disconnect; rejoin banners. No review rounds; gates re-run on Linux; `session.list` empty is `[]`. |
 
 ## Open items
-- Active ticket: DT-14 · Corporate sign-in and token rotation (next; prompt not issued yet). Solo shows "Audit is off" on the Audit page (daemon `--audit auto` = corporate only); SDK ships `genadb-testidp` for DT-14's e2e, and a corporate daemon starts with an empty identity file so `identity.public_key` is readable before any token. 2026-12-08 cross-device pass (main @ `76c6ad9`): desktop paired with Setu mobile on a POCO F1 (Android 10, `dev-4OrH8376`) through a Solo relay on `192.168.1.5:7000`; session live and the outage lost banner appeared, but ADB attach is blocked by the phone's "Wireless debugging unreachable" warning (mobile-side gap).
+- Active ticket: DT-14 · Corporate sign-in and token rotation (prompt issued 2026-12-08; branch `feature/DT-14-corporate-sign-in`). Solo shows "Audit is off" on the Audit page (daemon `--audit auto` = corporate only); SDK ships `genadb-testidp` for DT-14's e2e, and a corporate daemon starts with an empty identity file so `identity.public_key` is readable before any token. 2026-12-08 cross-device pass (main @ `76c6ad9`): desktop paired with Setu mobile on a POCO F1 (Android 10, `dev-4OrH8376`) through a Solo relay on `192.168.1.5:7000`; session live and the outage lost banner appeared, but ADB attach is blocked by the phone's "Wireless debugging unreachable" warning (mobile-side gap).
 - Older notes: 2026-11-22 audit (TDD_TICKETS §5a) — UK-01..UK-04 done (#26, #29, #31, #35); v1.1.0 has no shutdown RPC, so an attached daemon survives Quit with no sessions (SDK ask §7 item 5); `session.stop` emits `path_down` just before `session_down`. Design rebase (#8): the phone's session label is **Connected as (unverified)**; the T−5 warning hook has no v1.1.0 source, so native code must never feed it a credential `expires_at`; the page allowlist excludes `auth.set_token` and `identity.public_key` (native only, DT-14).
 - SDK v1.1.1 asks and backend items: TDD_TICKETS.md §7. DT-10 stays behind a flag until the device-lab gate passes. v1.1.0 prints only `daemon_ready` on stdout; if a future daemon writes more, recheck the drain thread on SDK upgrades.
