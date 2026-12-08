@@ -31,13 +31,9 @@ pub async fn exchange(
     if response.status() != reqwest::StatusCode::OK {
         return Err(IssuerError::IssuerRejected);
     }
-    let bytes = response
-        .bytes()
+    let bytes = crate::identity::read_body(response)
         .await
-        .map_err(|_| IssuerError::IssuerRejected)?;
-    if bytes.len() > crate::identity::MAX_BODY_BYTES {
-        return Err(IssuerError::IssuerRejected);
-    }
+        .ok_or(IssuerError::IssuerRejected)?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| IssuerError::IssuerRejected)?;
     value
@@ -185,6 +181,26 @@ mod tests {
             assert!(result.is_err(), "{status} {body}");
             let _ = request.await;
         }
+    }
+
+    #[tokio::test]
+    async fn an_oversize_token_service_body_is_rejected_while_reading() {
+        let big: &'static str = Box::leak(
+            "x".repeat(crate::identity::MAX_BODY_BYTES + 1)
+                .into_boxed_str(),
+        );
+        let (addr, request) = one_shot("200 OK", "", big).await;
+        let http = crate::identity::http_client().expect("client");
+        let result = exchange(
+            &http,
+            &format!("http://{addr}/v1/identity"),
+            "ID",
+            None,
+            "KEY",
+        )
+        .await;
+        assert!(result.is_err());
+        let _ = request.await;
     }
 
     #[tokio::test]

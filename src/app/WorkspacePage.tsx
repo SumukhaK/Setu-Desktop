@@ -1,7 +1,7 @@
 import { StatusStrip } from "../daemon/StatusStrip";
 import type { DaemonPort } from "../daemon/status";
 import type { AdbPort, AdbSnapshot } from "../features/adb/adbStatus";
-import { SignIn } from "../features/corporate/SignIn";
+import { SignIn, signInMessage } from "../features/corporate/SignIn";
 import type {
   CorporateProblem,
   CorporateSignedIn,
@@ -87,6 +87,10 @@ export function WorkspacePage({
   const corporate = mode === "corporate";
   const line =
     count === 0 ? "No live sessions" : `${String(count)} live session${count === 1 ? "" : "s"}`;
+  // A rejected new credential keeps the old signed-in subject visible; the
+  // copy moves into the signed-in view instead of replacing it (P12).
+  const signedInNotice =
+    corporate && signedIn !== null ? signInMessage(signInOutcome, problem, needsSignIn) : null;
 
   return (
     <>
@@ -98,7 +102,7 @@ export function WorkspacePage({
               ? `This computer · ${org ?? "Corporate"} · Corporate policy`
               : "This computer · Solo · Local-first"}
           </p>
-          {corporate && signedIn !== null && !needsSignIn && (
+          {corporate && signedIn !== null && (
             <p className="muted">
               Signed in as {signedIn.subject} · Expires{" "}
               {new Date(signedIn.expires_at).toLocaleString()}
@@ -121,8 +125,20 @@ export function WorkspacePage({
           The new token was rejected. Sign in again.
         </p>
       )}
+      {signedInNotice !== null && (
+        <div role="alert" className="notice signed-in-notice">
+          <p>{signedInNotice}</p>
+          {needsSignIn &&
+            signInOutcome?.outcome !== "different_subject" &&
+            onSignIn !== undefined && (
+              <button type="button" className="button secondary" onClick={onSignIn}>
+                Sign in via SSO
+              </button>
+            )}
+        </div>
+      )}
       <StatusStrip port={port} />
-      {corporate && (signedIn === null || needsSignIn) && onSignIn !== undefined && (
+      {corporate && signedIn === null && onSignIn !== undefined && (
         <SignIn
           org={org}
           relay={relay}
