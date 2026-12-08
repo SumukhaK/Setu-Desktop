@@ -533,6 +533,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_percent_escapes_are_400_and_the_listener_keeps_waiting() {
+        for value in ["%", "%A", "%ZZ"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let waiting = tokio::spawn(async move {
+                wait_for_callback(listener, "STATE", Duration::from_secs(2)).await
+            });
+            let target = format!("/callback?code=C&state={value}");
+            let response = callback_request(addr, &target).await;
+            assert!(response.starts_with("HTTP/1.1 400"), "{value}: {response}");
+            let ok = callback_request(addr, "/callback?code=OK&state=STATE").await;
+            assert!(ok.starts_with("HTTP/1.1 200"), "{value}: {ok}");
+            match waiting.await.expect("wait task") {
+                CallbackOutcome::Code(code) => assert_eq!(code, "OK"),
+                _ => panic!("expected the next valid callback for {value}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_valid_percent_escape_is_decoded() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let waiting = tokio::spawn(async move {
+            wait_for_callback(listener, "STATE", Duration::from_secs(2)).await
+        });
+        let response = callback_request(addr, "/callback?code=C%20D&state=STATE").await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        match waiting.await.expect("wait task") {
+            CallbackOutcome::Code(code) => assert_eq!(code, "C D"),
+            _ => panic!("expected the decoded code"),
+        }
+    }
+
+    #[tokio::test]
     async fn the_exchange_posts_the_form_fields_and_no_secret() {
         let (addr, request) = one_shot(
             "200 OK",
@@ -587,6 +622,27 @@ mod tests {
             assert!(result.is_err(), "{status} {body}");
             let _ = request.await;
         }
+    }
+
+    #[tokio::test]
+    async fn an_oversize_token_response_is_rejected_while_reading() {
+        let big: &'static str = Box::leak(
+            "x".repeat(crate::identity::MAX_BODY_BYTES + 1)
+                .into_boxed_str(),
+        );
+        let (addr, request) = one_shot("200 OK", big).await;
+        let http = crate::identity::http_client().expect("client");
+        let result = exchange_code(
+            &http,
+            &format!("http://{addr}/token"),
+            "C",
+            "http://127.0.0.1:1/callback",
+            "id",
+            "verifier",
+        )
+        .await;
+        assert!(result.is_err());
+        let _ = request.await;
     }
 
     #[test]

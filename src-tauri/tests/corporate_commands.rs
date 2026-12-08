@@ -13,9 +13,9 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::{json, Value};
 use setu_desktop::commands::corporate::{
-    ensure_settings_allowed, sign_in, status, validate_identity, workspace_switch, Browser,
-    BrowserUnavailable, CorporateStatus, IdentityState, Problem, SignInFlight, SignInOutcome,
-    SignInRequest, SwitchOutcome, MANAGED_SETTINGS,
+    apply_sign_in_outcome, ensure_settings_allowed, sign_in, status, validate_identity,
+    workspace_switch, Browser, BrowserUnavailable, CorporateStatus, IdentityState, Problem,
+    SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome, MANAGED_SETTINGS,
 };
 use setu_desktop::commands::session::connect_with_device;
 use setu_desktop::commands::PendingConnect;
@@ -871,6 +871,95 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
 fn corporate_settings_are_managed_by_the_organization() {
     assert_eq!(ensure_settings_allowed(true), Err(MANAGED_SETTINGS));
     assert_eq!(ensure_settings_allowed(false), Ok(()));
+}
+
+#[test]
+fn every_sign_in_outcome_respects_a_prior_signed_in_state() {
+    let prior = SignedIn {
+        subject: "alice".into(),
+        expires_at: "2026-12-08T10:30:00Z".into(),
+    };
+
+    let signed_in = SignInOutcome::SignedIn {
+        subject: "bob".into(),
+        expires_at: "2026-12-09T11:00:00Z".into(),
+    };
+    let update = apply_sign_in_outcome(Some(&prior), true, Some(Problem::Expired), &signed_in);
+    assert_eq!(
+        update.signed_in,
+        Some(SignedIn {
+            subject: "bob".into(),
+            expires_at: "2026-12-09T11:00:00Z".into(),
+        })
+    );
+    assert!(!update.needs_sign_in);
+    assert_eq!(update.problem, None);
+
+    let save_failed = SignInOutcome::SaveFailed {
+        subject: "bob".into(),
+        expires_at: "2026-12-09T11:00:00Z".into(),
+    };
+    let update = apply_sign_in_outcome(Some(&prior), true, Some(Problem::Expired), &save_failed);
+    assert_eq!(
+        update.signed_in,
+        Some(SignedIn {
+            subject: "bob".into(),
+            expires_at: "2026-12-09T11:00:00Z".into(),
+        })
+    );
+    assert!(!update.needs_sign_in);
+    assert_eq!(update.problem, None);
+
+    // A rejected new credential never clears a still-valid old token.
+    for (outcome, problem) in [
+        (SignInOutcome::Expired, Some(Problem::Expired)),
+        (SignInOutcome::InvalidToken, Some(Problem::InvalidToken)),
+        (
+            SignInOutcome::CredentialRejected,
+            Some(Problem::InvalidToken),
+        ),
+        (SignInOutcome::DifferentSubject, None),
+    ] {
+        let update = apply_sign_in_outcome(Some(&prior), false, None, &outcome);
+        assert_eq!(
+            update.signed_in,
+            Some(prior.clone()),
+            "cleared the subject for {outcome:?}"
+        );
+        assert!(update.needs_sign_in, "no recovery for {outcome:?}");
+        assert_eq!(update.problem, problem, "wrong problem for {outcome:?}");
+    }
+
+    // With no prior token there is nothing to keep.
+    for outcome in [
+        SignInOutcome::Expired,
+        SignInOutcome::InvalidToken,
+        SignInOutcome::CredentialRejected,
+        SignInOutcome::DifferentSubject,
+    ] {
+        let update = apply_sign_in_outcome(None, false, None, &outcome);
+        assert!(update.signed_in.is_none(), "kept a subject for {outcome:?}");
+        assert!(update.needs_sign_in, "no recovery for {outcome:?}");
+    }
+
+    // Outcomes that are not about the credential leave the status alone.
+    for outcome in [
+        SignInOutcome::InProgress,
+        SignInOutcome::NotCorporate,
+        SignInOutcome::DaemonUnavailable,
+        SignInOutcome::DaemonError,
+        SignInOutcome::IssuerRejected,
+        SignInOutcome::PortUnavailable,
+        SignInOutcome::BrowserUnavailable,
+        SignInOutcome::Cancelled,
+        SignInOutcome::TimedOut,
+    ] {
+        let update =
+            apply_sign_in_outcome(Some(&prior), true, Some(Problem::InvalidToken), &outcome);
+        assert_eq!(update.signed_in, Some(prior.clone()));
+        assert!(update.needs_sign_in);
+        assert_eq!(update.problem, Some(Problem::InvalidToken));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
