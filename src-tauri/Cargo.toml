@@ -40,3 +40,10 @@ name = "fake-adb"
 path = "tests/support/fake_adb.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fake-idp"
+path = "tests/support/fake_idp.rs"
+test = false
+doc = false
+

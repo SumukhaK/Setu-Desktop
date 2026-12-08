@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use setu_desktop::commands::corporate::{ensure_settings_allowed, MANAGED_SETTINGS};
 use setu_desktop::commands::settings::{
     apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem, SettingsField,
     SettingsInput,
@@ -490,6 +491,12 @@ async fn an_attached_daemon_is_saved_not_restarted() {
 
     owner.stop().await;
     attached.stop().await;
+}
+
+#[test]
+fn corporate_settings_are_managed_by_the_organization() {
+    assert_eq!(ensure_settings_allowed(true), Err(MANAGED_SETTINGS));
+    assert_eq!(ensure_settings_allowed(false), Ok(()));
 }
 
 #[test]

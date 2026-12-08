@@ -151,6 +151,26 @@ describe("Shell", () => {
       screen.getByRole("heading", { level: 1, name: "This computer's audit log" }),
     ).toHaveFocus();
   });
+
+  it("renders the workspace picker as a button with the mode text", () => {
+    const onOpenSwitch = vi.fn();
+    render(
+      <Shell
+        page="workspace"
+        onNavigate={() => undefined}
+        mode="corporate"
+        org="Northstar QA"
+        onOpenSwitch={onOpenSwitch}
+      >
+        {heading("workspace")}
+      </Shell>,
+    );
+    const picker = screen.getByRole("button", { name: "Switch workspace" });
+    expect(picker).toHaveTextContent("Northstar QA");
+    expect(picker).toHaveTextContent("Corporate mode");
+    fireEvent.click(picker);
+    expect(onOpenSwitch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("production CSP", () => {

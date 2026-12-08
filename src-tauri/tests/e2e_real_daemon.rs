@@ -578,3 +578,266 @@ async fn run_audit(bin_dir: PathBuf) {
         "unexpected CSV header: {text}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// DT-14 corporate: identity file watch, token rotation and rejection (P12).
+// ---------------------------------------------------------------------------
+
+fn sdk_bin(bin_dir: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        bin_dir.join(format!("{name}.exe"))
+    } else {
+        bin_dir.join(name)
+    }
+}
+
+fn testidp(bin_dir: &Path, args: &[&str]) -> String {
+    let output = Command::new(sdk_bin(bin_dir, "genadb-testidp"))
+        .args(args)
+        .output()
+        .expect("run genadb-testidp");
+    assert!(
+        output.status.success(),
+        "genadb-testidp {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn issue_token(bin_dir: &Path, idp_dir: &Path, key: &str, ttl: &str) -> String {
+    testidp(
+        bin_dir,
+        &[
+            "issue",
+            "--dir",
+            idp_dir.to_str().expect("utf-8 idp path"),
+            "--sub",
+            "alice",
+            "--typ",
+            "user",
+            "--key",
+            key,
+            "--ttl",
+            ttl,
+        ],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn real_daemon_corporate_rotation() {
+    let Ok(bin_dir) = std::env::var("SETU_E2E_BIN_DIR") else {
+        println!("SETU_E2E_BIN_DIR not set; skipping real-daemon corporate test");
+        return;
+    };
+    let bin_dir = PathBuf::from(bin_dir);
+    if !sdk_bin(&bin_dir, "genadb-testidp").exists() {
+        println!("genadb-testidp not built; skipping real-daemon corporate test");
+        return;
+    }
+    timeout(Duration::from_secs(120), run_corporate(bin_dir))
+        .await
+        .expect("the corporate e2e finishes in time");
+}
+
+async fn run_corporate(bin_dir: PathBuf) {
+    let tmp = TempDir::new().expect("corporate temp workspace");
+    let state = tmp.path().join("corp-state");
+    let idp_dir = tmp.path().join("idp");
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::create_dir_all(&idp_dir).expect("idp dir");
+
+    testidp(
+        &bin_dir,
+        &[
+            "init",
+            "--dir",
+            idp_dir.to_str().expect("utf-8 idp path"),
+            "--relay-id",
+            "e2e-relay",
+            "--grant",
+            "alice:dev-A",
+        ],
+    );
+    let policy = idp_dir.join("policy.json");
+    let identity = state.join("identity.jwt");
+
+    let spawn = |identity: &Path| {
+        let child = Command::new(sdk_bin(&bin_dir, "setu-daemon"))
+            .args([
+                "--listen",
+                "127.0.0.1:0",
+                "--state",
+                state.to_str().expect("utf-8 state path"),
+                "--mode",
+                "corporate",
+                "--identity-file",
+                identity.to_str().expect("utf-8 identity path"),
+                "--policy",
+                policy.to_str().expect("utf-8 policy path"),
+                "--relay",
+                "127.0.0.1:9",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("start corporate setu-daemon");
+        child
+    };
+
+    // A missing identity file exits the daemon.
+    let missing = tmp.path().join("missing.jwt");
+    let mut child = spawn(&missing);
+    let status = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .expect("wait task")
+        .expect("wait");
+    assert!(!status.success(), "a missing identity file must exit");
+
+    // An empty file is accepted; the daemon is ready and the key is readable
+    // before any token exists.
+    std::fs::write(&identity, "").expect("empty identity file");
+    let mut child = spawn(&identity);
+    let stdout = child.stdout.take().expect("daemon stdout");
+    let guard = ChildGuard(child);
+    let line = tokio::task::spawn_blocking(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read daemon_ready");
+        line
+    })
+    .await
+    .expect("ready line task");
+    let ready = parse_ready(line.trim()).expect("daemon_ready parses");
+    let (control, _notifications) = timeout(STEP, connect_authenticated(ready.listen, &state))
+        .await
+        .expect("corporate connect finishes")
+        .expect("corporate connect succeeds");
+    let key = timeout(STEP, control.call("identity.public_key", None))
+        .await
+        .expect("identity.public_key finishes")
+        .expect("identity.public_key succeeds")["public_key"]
+        .as_str()
+        .expect("public key")
+        .to_owned();
+    assert_eq!(key.len(), 43, "base64url Ed25519 public key");
+
+    // The hub gets its own connection, as AD-10 requires.
+    let (_states_tx, states_rx) = tokio::sync::watch::channel(DaemonState::Ready {
+        client: control.clone(),
+        listen: ready.listen,
+        generation: 1,
+        pid: 0,
+        attached: true,
+    });
+    let (_hub, mut messages) = events::start(states_rx, state.clone());
+    match next_hub(&mut messages).await {
+        HubMessage::Snapshot { sessions, .. } => assert!(sessions.is_empty()),
+        other => panic!("expected the first snapshot, got {other:?}"),
+    }
+
+    let first = issue_token(&bin_dir, &idp_dir, &key, "600");
+    let info = timeout(
+        STEP,
+        control.call(
+            "auth.set_token",
+            Some(serde_json::json!({ "token": first })),
+        ),
+    )
+    .await
+    .expect("set_token finishes")
+    .expect("set_token succeeds");
+    assert_eq!(info["subject"], "alice");
+    assert!(info["expires_at"]
+        .as_str()
+        .is_some_and(|exp| !exp.is_empty()));
+
+    // A rewritten identity file rotates live: token_updated within 10 s.
+    let second = issue_token(&bin_dir, &idp_dir, &key, "601");
+    std::fs::write(&identity, &second).expect("rotate the identity file");
+    let updated = timeout(Duration::from_secs(10), async {
+        loop {
+            if let HubMessage::Event {
+                event:
+                    HubEvent::TokenUpdated {
+                        subject,
+                        expires_at,
+                    },
+                ..
+            } = next_hub(&mut messages).await
+            {
+                return (subject, expires_at);
+            }
+        }
+    })
+    .await
+    .expect("token_updated in 10 s");
+    assert_eq!(updated.0, "alice");
+    assert!(!updated.1.is_empty());
+    let serialized = serde_json::to_string(&HubEvent::TokenUpdated {
+        subject: updated.0.clone(),
+        expires_at: updated.1.clone(),
+    })
+    .expect("json");
+    assert!(
+        !serialized.contains("token_id"),
+        "token_id must not cross: {serialized}"
+    );
+    timeout(STEP, control.call("version", None))
+        .await
+        .expect("version finishes")
+        .expect("the daemon stays alive");
+
+    // Rewriting the same content emits nothing.
+    std::fs::write(&identity, &second).expect("same content");
+    assert!(
+        timeout(Duration::from_secs(6), messages.recv())
+            .await
+            .is_err(),
+        "the same identity content must not emit"
+    );
+
+    // A malformed file is rejected with a field-free typed event.
+    std::fs::write(&identity, "not-a-jwt").expect("bad identity");
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let HubMessage::Event {
+                event: HubEvent::IdentityRejected,
+                ..
+            } = next_hub(&mut messages).await
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("identity_rejected in 10 s");
+
+    // The old token still works after the rejected file.
+    timeout(
+        STEP,
+        control.call(
+            "auth.set_token",
+            Some(serde_json::json!({ "token": second })),
+        ),
+    )
+    .await
+    .expect("old token finishes")
+    .expect("the old token is still accepted");
+
+    // An expired token is -32016.
+    let expired = issue_token(&bin_dir, &idp_dir, &key, "-60");
+    let error = timeout(
+        STEP,
+        control.call(
+            "auth.set_token",
+            Some(serde_json::json!({ "token": expired })),
+        ),
+    )
+    .await
+    .expect("expired set_token finishes")
+    .expect_err("an expired token is rejected");
+    assert_eq!(error.code(), Some(-32016));
+
+    drop(guard);
+}

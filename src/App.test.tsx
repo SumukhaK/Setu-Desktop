@@ -16,6 +16,13 @@ import type { AuditOutcome, AuditPort } from "./features/audit/auditPort";
 import type { SettingsPort, SettingsView } from "./features/settings/settingsPort";
 import type { ConnectOutcome, PairPort } from "./features/pair/pairPort";
 import type { SessionPort } from "./features/session/sessionPort";
+import type {
+  CorporatePort,
+  CorporateStatus,
+  CorporateTokenEvent,
+  SignInOutcome,
+  SwitchOutcome,
+} from "./features/corporate/corporatePort";
 import type { Clock } from "./state/clock";
 import type { HubEvent, HubMessage } from "./state/sessionStore";
 import type { SessionHubPort } from "./state/useSessions";
@@ -895,5 +902,265 @@ describe("App audit log (DT-13)", () => {
     await waitFor(() => {
       expect(status).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("App corporate workspace (DT-14)", () => {
+  const solo: CorporateStatus = {
+    configured: false,
+    mode: "solo",
+    org: null,
+    relay: null,
+    starting: false,
+    signed_in: null,
+    needs_sign_in: false,
+    problem: null,
+  };
+  const signedOut: CorporateStatus = {
+    configured: true,
+    mode: "corporate",
+    org: "Northstar QA",
+    relay: "relay.northstar.example:7000",
+    starting: false,
+    signed_in: null,
+    needs_sign_in: false,
+    problem: null,
+  };
+  const signedIn: CorporateStatus = {
+    ...signedOut,
+    signed_in: { subject: "alice", expires_at: "2026-12-08T10:30:00Z" },
+  };
+
+  function fakeCorporate(initial: CorporateStatus) {
+    let pushStatus: (status: CorporateStatus) => void = () => undefined;
+    let pushToken: (event: CorporateTokenEvent) => void = () => undefined;
+    const signIn = vi.fn(() => Promise.resolve<SignInOutcome>({ outcome: "cancelled" }));
+    const switchWorkspace = vi.fn(() =>
+      Promise.resolve<SwitchOutcome>({ outcome: "restarting", attached: false }),
+    );
+    const port: CorporatePort = {
+      status: vi.fn(() => Promise.resolve(initial)),
+      signIn,
+      switchWorkspace,
+      subscribeStatus(cb) {
+        pushStatus = cb;
+        return Promise.resolve(() => undefined);
+      },
+      subscribeToken(cb) {
+        pushToken = cb;
+        return Promise.resolve(() => undefined);
+      },
+    };
+    return {
+      port,
+      signIn,
+      switchWorkspace,
+      pushStatus: (status: CorporateStatus) => {
+        pushStatus(status);
+      },
+      pushToken: (event: CorporateTokenEvent) => {
+        pushToken(event);
+      },
+    };
+  }
+
+  it("opens Solo with no sign-in when no profile is configured", async () => {
+    const corporate = fakeCorporate(solo);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={solo}
+      />,
+    );
+    await waitFor(() => {
+      expect(corporate.port.status).not.toHaveBeenCalled();
+    });
+    expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
+    expect(screen.getByText("This computer · Solo · Local-first")).toBeInTheDocument();
+  });
+
+  it("shows the sign-in card in corporate and hides Settings, Devices and pairing", () => {
+    const { port } = fakeCorporate(signedOut);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={signedOut}
+        devicesPort={fakeDevicesPort()}
+        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+        pairPort={pairPort}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { name: "Sign in with your organization" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("This computer · Northstar QA · Corporate policy")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Device access is managed by your organization. The directory arrives in DT-15.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Audit log" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
+  });
+
+  it("shows the signed-in subject and expiry, and updates on token_updated", async () => {
+    const corporate = fakeCorporate(signedIn);
+    const { hub, push } = fakeHub();
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hub}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    act(() => {
+      push(liveSnapshot);
+    });
+    expect(await screen.findByRole("article")).toBeInTheDocument();
+    expect(screen.getByText(/Signed in as alice/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
+
+    act(() => {
+      corporate.pushToken({
+        kind: "updated",
+        subject: "alice",
+        expires_at: "2026-12-09T11:00:00Z",
+      });
+    });
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain(
+        new Date("2026-12-08T10:30:00Z").toLocaleString(),
+      );
+    });
+    expect(document.body.textContent).toContain(
+      new Date("2026-12-09T11:00:00Z").toLocaleString(),
+    );
+  });
+
+  it("shows the rejection copy after identity_rejected", async () => {
+    const corporate = fakeCorporate(signedIn);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    act(() => {
+      corporate.pushToken({ kind: "rejected" });
+    });
+    expect(
+      await screen.findByText("The new token was rejected. Sign in again."),
+    ).toBeInTheDocument();
+  });
+
+  it("replaces the signed-in line with the expired copy on needs_sign_in", async () => {
+    const corporate = fakeCorporate(signedIn);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    act(() => {
+      corporate.pushStatus({
+        ...signedIn,
+        signed_in: null,
+        needs_sign_in: true,
+        problem: "expired",
+      });
+    });
+    expect(
+      await screen.findByText(
+        "Your corporate session expired. Sign in via SSO to resume.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in via SSO" })).toBeInTheDocument();
+  });
+
+  it("shows the missing-profile copy when the persisted mode is corporate", () => {
+    const { port } = fakeCorporate({
+      ...solo,
+      problem: "profile",
+    });
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={{ ...solo, problem: "profile" }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Corporate configuration is missing or invalid. Ask your IT administrator.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
+  });
+
+  it("shows a blocking alert when the initial status cannot be loaded", () => {
+    const { port } = fakeCorporate(solo);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={null}
+      />,
+    );
+    expect(
+      screen.getByRole("alert"),
+    ).toHaveTextContent("Couldn't load the workspace. Restart Setu.");
+    expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
+  });
+
+  it("opens the switch dialog and reports a refused switch", async () => {
+    const corporate = fakeCorporate(signedIn);
+    corporate.port.switchWorkspace = vi.fn(() =>
+      Promise.resolve<SwitchOutcome>({ outcome: "live_sessions", count: 1 }),
+    );
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Switch workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: /Solo/ }));
+    expect(
+      await screen.findByText("End your live sessions before switching workspaces."),
+    ).toBeInTheDocument();
+    expect(corporate.port.switchWorkspace).toHaveBeenCalledWith("solo");
+  });
+
+  it("never renders a token, OIDC token or auth URL", () => {
+    const corporate = fakeCorporate(signedIn);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("HEADER.PAYLOAD.SIGNATURE");
+    expect(text).not.toContain("OIDC-REFRESH");
+    expect(text).not.toContain("OIDC-ACCESS");
+    expect(text).not.toContain("/callback?code=");
   });
 });
