@@ -2,3 +2,4 @@
 
 pub mod nicknames;
 pub mod settings;
+pub mod workspace;

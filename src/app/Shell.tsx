@@ -18,11 +18,17 @@ export function Shell({
   page,
   onNavigate,
   items = ["workspace"],
+  mode = "solo",
+  org = null,
+  onOpenSwitch,
   children,
 }: {
   page: Page;
   onNavigate: (page: Page) => void;
   items?: readonly Page[];
+  mode?: "solo" | "corporate";
+  org?: string | null;
+  onOpenSwitch?: () => void;
   children: ReactNode;
 }) {
   const main = useRef<HTMLElement>(null);
@@ -51,15 +57,21 @@ export function Shell({
       </header>
       <div className="shell">
         <aside className="rail">
-          <div className="workspace-picker">
+          <button
+            type="button"
+            className="workspace-picker"
+            aria-label="Switch workspace"
+            onClick={onOpenSwitch}
+          >
             <span className="workspace-glyph">
-              <Icon name="laptop" size={20} />
+              <Icon name={mode === "corporate" ? "shield" : "laptop"} size={20} />
             </span>
             <span>
-              <strong>Solo</strong>
-              <small>Solo mode</small>
+              <strong>{org ?? "Solo"}</strong>
+              <small>{mode === "corporate" ? "Corporate mode" : "Solo mode"}</small>
             </span>
-          </div>
+            <Icon name="down" size={15} />
+          </button>
           <nav aria-label="Workspace navigation" className="rail-nav">
             {items.map((item) => {
               const { label, icon } = navItems[item];

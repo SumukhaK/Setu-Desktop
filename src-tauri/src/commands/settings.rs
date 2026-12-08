@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::commands::quit::end_all_sessions;
+use crate::daemon::config::RelayProblem;
+use crate::daemon::config::{authority_before, valid_host_port, validate_pin, validate_relay};
 use crate::daemon::{DaemonConfig, DaemonState, RestartOutcome, Supervisor};
 use crate::log::redact;
 use crate::store::settings::{ConnectionSettings, SettingsStore};
@@ -69,81 +71,6 @@ fn invalid(field: SettingsField, problem: Problem) -> Invalid {
     Invalid { field, problem }
 }
 
-fn valid_port(port: &str) -> bool {
-    !port.is_empty()
-        && port.bytes().all(|byte| byte.is_ascii_digit())
-        && port
-            .parse::<u32>()
-            .is_ok_and(|value| (1..=65535).contains(&value))
-}
-
-/// `host:port` with a DNS/reg-name host or a bracketed IPv6-ish literal.
-fn valid_host_port(value: &str) -> bool {
-    if let Some(rest) = value.strip_prefix('[') {
-        let Some((host, port)) = rest.split_once("]:") else {
-            return false;
-        };
-        return !host.is_empty()
-            && host
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.'))
-            && valid_port(port);
-    }
-    let Some((host, port)) = value.split_once(':') else {
-        return false;
-    };
-    if port.contains(':') {
-        return false;
-    }
-    !host.is_empty()
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-        && valid_port(port)
-}
-
-fn authority_before<'a>(value: &'a str, stops: &[char]) -> (&'a str, &'a str) {
-    let end = value.find(stops).unwrap_or(value.len());
-    (&value[..end], &value[end..])
-}
-
-fn validate_relay(value: &str) -> Result<Option<String>, Invalid> {
-    if value.is_empty() {
-        return Ok(None);
-    }
-    if value.chars().any(char::is_whitespace) {
-        return Err(invalid(SettingsField::Relay, Problem::Format));
-    }
-    if let Some((scheme, rest)) = value.split_once("://") {
-        if !scheme.eq_ignore_ascii_case("ws") && !scheme.eq_ignore_ascii_case("wss") {
-            return Err(invalid(SettingsField::Relay, Problem::Format));
-        }
-        let (authority, _) = authority_before(rest, &['/', '?', '#']);
-        if authority.is_empty() {
-            return Err(invalid(SettingsField::Relay, Problem::Format));
-        }
-        if authority.contains('@') {
-            return Err(invalid(SettingsField::Relay, Problem::HasCredentials));
-        }
-        return Ok(Some(value.to_owned()));
-    }
-    if !valid_host_port(value) {
-        return Err(invalid(SettingsField::Relay, Problem::Format));
-    }
-    Ok(Some(value.to_owned()))
-}
-
-fn validate_pin(value: &str) -> Result<Option<String>, Invalid> {
-    if value.is_empty() {
-        return Ok(None);
-    }
-    let compact = value.replace(':', "");
-    if compact.len() != 64 || !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(invalid(SettingsField::RelayPin, Problem::Format));
-    }
-    Ok(Some(compact.to_ascii_lowercase()))
-}
-
 fn validate_proxy(value: &str) -> Result<Option<String>, Invalid> {
     if value.is_empty() {
         return Ok(None);
@@ -188,8 +115,17 @@ pub fn validate(
         Some(label.to_owned())
     };
 
-    let relay = validate_relay(input.relay.trim())?;
-    let relay_pin = validate_pin(input.relay_pin.trim())?;
+    let relay = validate_relay(input.relay.trim()).map_err(|problem| {
+        invalid(
+            SettingsField::Relay,
+            match problem {
+                RelayProblem::Format => Problem::Format,
+                RelayProblem::HasCredentials => Problem::HasCredentials,
+            },
+        )
+    })?;
+    let relay_pin = validate_pin(input.relay_pin.trim())
+        .map_err(|_| invalid(SettingsField::RelayPin, Problem::Format))?;
     if relay_pin.is_some() {
         let effective = relay.as_deref().or(fallback_relay).unwrap_or("");
         if !effective.to_ascii_lowercase().starts_with("wss://") {

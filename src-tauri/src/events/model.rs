@@ -60,6 +60,15 @@ pub enum HubEvent {
         tunnel_id: String,
         transport: String,
     },
+    /// `auth.set_token` accepted a token. No `session` and no `token_id`
+    /// (AD-11): the subject and credential expiry are all the page sees.
+    TokenUpdated {
+        subject: String,
+        expires_at: String,
+    },
+    /// The daemon rejected the written identity file. Field-free: no path and
+    /// no error text.
+    IdentityRejected,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -109,10 +118,40 @@ pub fn parse_notification(notification: &Notification) -> Parsed {
 }
 
 /// Only §1.5 types with every required field of the right type cross the
-/// bridge. Error strings (`retrying.error`, `session_down.error`) are dropped.
+/// bridge. Error strings (`retrying.error`, `session_down.error`, the
+/// identity-file `error.path`/`error.error`) are dropped. `token_updated` and
+/// the identity-file rejection carry no `session`, so they parse before the
+/// session check.
 fn parse_event(params: &Value) -> Option<HubEvent> {
     let typ = params.get("type").and_then(Value::as_str)?;
     let fields = params.get("fields");
+    if typ == "token_updated" {
+        let fields = fields?;
+        let text = |key: &str| fields.get(key).and_then(Value::as_str);
+        let subject = text("subject")?;
+        let expires_at = text("expires_at")?;
+        if subject.is_empty() || expires_at.is_empty() {
+            return None;
+        }
+        return Some(HubEvent::TokenUpdated {
+            subject: subject.to_owned(),
+            expires_at: expires_at.to_owned(),
+        });
+    }
+    if typ == "error" {
+        if params
+            .get("session")
+            .and_then(Value::as_str)
+            .is_some_and(|session| !session.is_empty())
+        {
+            return None;
+        }
+        let fields = fields?;
+        if fields.get("source").and_then(Value::as_str) == Some("identity_file") {
+            return Some(HubEvent::IdentityRejected);
+        }
+        return None;
+    }
     if typ == "audit" {
         return parse_audit_session_start(fields);
     }
@@ -480,10 +519,95 @@ mod tests {
     }
 
     #[test]
+    fn token_updated_crosses_without_a_session_and_without_token_id() {
+        let notification = event(
+            "token_updated",
+            "",
+            json!({
+                "subject": "alice",
+                "token_id": "t-123",
+                "expires_at": "2026-12-08T10:30:00Z",
+            }),
+        );
+        let parsed = parse_notification(&notification);
+        assert_eq!(
+            parsed,
+            Parsed::Event(HubEvent::TokenUpdated {
+                subject: "alice".into(),
+                expires_at: "2026-12-08T10:30:00Z".into(),
+            })
+        );
+        let text = match &parsed {
+            Parsed::Event(event) => serde_json::to_string(event).expect("json"),
+            other => panic!("expected an event, got {other:?}"),
+        };
+        assert!(!text.contains("token_id"), "token_id leaked: {text}");
+        assert!(!text.contains("t-123"), "token_id leaked: {text}");
+        assert!(!text.contains("session"), "a session field leaked: {text}");
+    }
+
+    #[test]
+    fn malformed_token_updated_events_are_ignored() {
+        for fields in [
+            json!({ "expires_at": "2026-12-08T10:30:00Z" }),
+            json!({ "subject": "", "expires_at": "2026-12-08T10:30:00Z" }),
+            json!({ "subject": "alice" }),
+            json!({ "subject": "alice", "expires_at": "" }),
+        ] {
+            assert_eq!(
+                parse_notification(&event("token_updated", "", fields)),
+                Parsed::Ignored
+            );
+        }
+    }
+
+    #[test]
+    fn an_identity_file_rejection_carries_no_fields() {
+        let notification = event(
+            "error",
+            "",
+            json!({
+                "source": "identity_file",
+                "path": "C:/state/identity.jwt",
+                "error": "token invalid: SECRET-DETAIL",
+            }),
+        );
+        let parsed = parse_notification(&notification);
+        assert_eq!(parsed, Parsed::Event(HubEvent::IdentityRejected));
+        let text = match &parsed {
+            Parsed::Event(event) => serde_json::to_string(event).expect("json"),
+            other => panic!("expected an event, got {other:?}"),
+        };
+        assert!(!text.contains("identity.jwt"), "path leaked: {text}");
+        assert!(!text.contains("SECRET-DETAIL"), "error text leaked: {text}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).expect("json")["type"],
+            "identity_rejected"
+        );
+    }
+
+    #[test]
+    fn other_error_events_are_ignored() {
+        for source in ["relay", ""] {
+            assert_eq!(
+                parse_notification(&event(
+                    "error",
+                    "",
+                    json!({ "source": source, "error": "x" })
+                )),
+                Parsed::Ignored
+            );
+        }
+        assert_eq!(
+            parse_notification(&event("error", "s1", json!({ "error": "x" }))),
+            Parsed::Ignored
+        );
+    }
+
+    #[test]
     fn unrelated_and_malformed_events_are_ignored() {
         for typ in [
             "audit",
-            "token_updated",
             "pairing_code",
             "adb_pair",
             "paired",

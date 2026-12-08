@@ -25,6 +25,10 @@ mod shell {
     use crate::commands::audit::{
         audit_status as run_audit_status, export_report, AuditOutcome, ExportInput, ExportOutcome,
     };
+    use crate::commands::corporate::{
+        self, ensure_settings_allowed, CorporateStatus, IdentityState, Problem, RotationHandle,
+        RotationUpdate, SignInFlight, SignInOutcome, SignInRequest, SwitchOutcome, SystemBrowser,
+    };
     use crate::commands::devices::{
         forget_device, list_devices, set_nickname, ForgetOutcome, ListOutcome, NicknameOutcome,
     };
@@ -37,10 +41,14 @@ mod shell {
         cancel_pending, connect_with_code, pair_adb, run_doctor, ConnectOutcome, DoctorOutcome,
         PairAdbOutcome, PendingConnect,
     };
-    use crate::daemon::{DaemonState, Supervisor, SupervisorOptions, Workspace};
+    use crate::daemon::{
+        CorporateFlags, DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace,
+    };
     use crate::events::{start as start_event_hub, EventHub};
+    use crate::identity::profile::CorporateProfile;
     use crate::store::nicknames::NicknameStore;
     use crate::store::settings::SettingsStore;
+    use crate::store::workspace::{WorkspaceMode, WorkspaceStore};
 
     pub(crate) struct AppState {
         status: Mutex<AppStatus>,
@@ -54,10 +62,125 @@ mod shell {
         quit_latch: QuitLatch,
         _adb: AdbWatcher,
         adb_status: watch::Receiver<AdbSnapshot>,
+        effective_corporate: bool,
+        profile: Option<CorporateProfile>,
+        workspace_store: WorkspaceStore,
+        corporate: Mutex<CorporateStatus>,
+        corporate_subject: Mutex<Option<String>>,
+        corporate_identity: PathBuf,
+        sign_in_flight: SignInFlight,
+        rotation: std::sync::Mutex<Option<RotationHandle>>,
     }
 
     fn lock_status(state: &AppState) -> MutexGuard<'_, AppStatus> {
         state.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn current_corporate_status(state: &AppState) -> CorporateStatus {
+        state
+            .corporate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn lock_corporate<'a>(state: &'a AppState) -> MutexGuard<'a, CorporateStatus> {
+        state
+            .corporate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish_corporate(app: &tauri::AppHandle, state: &AppState) {
+        let next = current_corporate_status(state);
+        let _ = app.emit("corporate-status", &next);
+    }
+
+    fn current_attached(supervisor: &Supervisor) -> bool {
+        let states = supervisor.subscribe();
+        let state = states.borrow();
+        let attached = matches!(&*state, DaemonState::Ready { attached: true, .. });
+        drop(state);
+        attached
+    }
+
+    fn cancel_rotation(state: &AppState) {
+        let mut rotation = state
+            .rotation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut handle) = rotation.take() {
+            handle.cancel();
+        }
+    }
+
+    /// Start one background rotation for this sign-in, replacing any previous
+    /// task. Refresh tokens stay in memory (never persisted, never bridged).
+    fn start_rotation_for(
+        app: &tauri::AppHandle,
+        state: &AppState,
+        result: &crate::commands::corporate::SignInResult,
+    ) {
+        let (Some(profile), Some(refresh_token), Some(public_key), Some(expires_at)) = (
+            state.profile.clone(),
+            result.refresh_token.clone(),
+            result.public_key.clone(),
+            result.expires_at.clone(),
+        ) else {
+            return;
+        };
+        let Some(client) = ready_client(state) else {
+            return;
+        };
+        let identity_file = state.corporate_identity.clone();
+        let handle = app.clone();
+        let rotation = corporate::start_rotation(
+            profile,
+            client,
+            identity_file,
+            public_key,
+            expires_at,
+            refresh_token,
+            move |update| {
+                let Some(managed) = handle.try_state::<AppState>() else {
+                    return;
+                };
+                {
+                    let mut status = lock_corporate(&managed);
+                    match update {
+                        RotationUpdate::Refreshed {
+                            subject,
+                            expires_at,
+                        } => {
+                            status.signed_in = Some(corporate::SignedIn {
+                                subject: subject.clone(),
+                                expires_at,
+                            });
+                            status.needs_sign_in = false;
+                            status.problem = None;
+                            *managed
+                                .corporate_subject
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner) = Some(subject);
+                        }
+                        RotationUpdate::NeedsSignIn => {
+                            status.signed_in = None;
+                            status.needs_sign_in = true;
+                            status.problem = Some(Problem::Expired);
+                        }
+                    }
+                }
+                publish_corporate(&handle, &managed);
+            },
+        );
+        let mut slot = state
+            .rotation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut previous) = slot.take() {
+            previous.cancel();
+        }
+        *slot = Some(rotation);
     }
 
     fn ready_client(state: &AppState) -> Option<crate::rpc::RpcClient> {
@@ -90,6 +213,7 @@ mod shell {
         input: SettingsInput,
         state: tauri::State<'_, AppState>,
     ) -> Result<ApplyOutcome, String> {
+        ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
         Ok(apply_settings(
             &state.settings,
             state.supervisor.as_ref(),
@@ -99,6 +223,125 @@ mod shell {
             computer_name(),
         )
         .await)
+    }
+
+    #[tauri::command]
+    fn corporate_status(state: tauri::State<'_, AppState>) -> CorporateStatus {
+        current_corporate_status(&state)
+    }
+
+    #[tauri::command]
+    async fn corporate_sign_in(
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<SignInOutcome, String> {
+        if !state.effective_corporate {
+            return Ok(SignInOutcome::NotCorporate);
+        }
+        let Some(profile) = state.profile.as_ref() else {
+            return Ok(SignInOutcome::NotCorporate);
+        };
+        let Some(supervisor) = state.supervisor.as_ref() else {
+            return Ok(SignInOutcome::DaemonUnavailable);
+        };
+        let client = match corporate::wait_ready(supervisor, Duration::from_secs(10)).await {
+            Some(client) => client,
+            None => return Ok(SignInOutcome::DaemonUnavailable),
+        };
+        let http = match crate::identity::http_client() {
+            Ok(http) => http,
+            Err(_) => return Ok(SignInOutcome::DaemonError),
+        };
+        let cached = state
+            .corporate_subject
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let result = corporate::sign_in(SignInRequest {
+            profile,
+            client,
+            identity_file: &state.corporate_identity,
+            cached_subject: cached.as_deref(),
+            http: &http,
+            browser: &SystemBrowser,
+            flight: &state.sign_in_flight,
+        })
+        .await;
+
+        match &result.outcome {
+            SignInOutcome::SignedIn {
+                subject,
+                expires_at,
+            }
+            | SignInOutcome::SaveFailed {
+                subject,
+                expires_at,
+            } => {
+                {
+                    let mut status = lock_corporate(&state);
+                    status.signed_in = Some(corporate::SignedIn {
+                        subject: subject.clone(),
+                        expires_at: expires_at.clone(),
+                    });
+                    status.needs_sign_in = false;
+                    status.problem = None;
+                }
+                *state
+                    .corporate_subject
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(subject.clone());
+                start_rotation_for(&app, &state, &result);
+            }
+            SignInOutcome::Expired => {
+                let mut status = lock_corporate(&state);
+                status.signed_in = None;
+                status.needs_sign_in = true;
+                status.problem = Some(Problem::Expired);
+            }
+            SignInOutcome::InvalidToken | SignInOutcome::CredentialRejected => {
+                let mut status = lock_corporate(&state);
+                status.signed_in = None;
+                status.needs_sign_in = true;
+                status.problem = Some(Problem::InvalidToken);
+            }
+            SignInOutcome::DifferentSubject => {
+                let mut status = lock_corporate(&state);
+                status.signed_in = None;
+                status.needs_sign_in = true;
+            }
+            _ => {}
+        }
+        publish_corporate(&app, &state);
+        Ok(result.outcome)
+    }
+
+    #[tauri::command]
+    async fn workspace_switch(
+        mode: WorkspaceMode,
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<SwitchOutcome, String> {
+        let attached = state.supervisor.as_ref().is_some_and(current_attached);
+        let outcome = corporate::workspace_switch(
+            ready_client(&state),
+            &state.pending,
+            attached,
+            &state.workspace_store,
+            mode,
+        )
+        .await;
+        if matches!(outcome, SwitchOutcome::Restarting { .. }) {
+            cancel_rotation(&state);
+            if let Some(supervisor) = state.supervisor.as_ref() {
+                supervisor.stop().await;
+            }
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                handle.restart();
+            });
+        }
+        Ok(outcome)
     }
 
     #[tauri::command]
@@ -240,6 +483,7 @@ mod shell {
         if !state.quit_latch.try_begin() {
             return Ok(());
         }
+        cancel_rotation(&state);
         let _ = tokio::time::timeout(
             Duration::from_secs(5),
             end_all_sessions(ready_client(&state)),
@@ -273,6 +517,9 @@ mod shell {
                 daemon_status,
                 settings_get,
                 settings_apply,
+                corporate_status,
+                corporate_sign_in,
+                workspace_switch,
                 session_resync,
                 session_connect_code,
                 session_cancel_connect,
@@ -297,9 +544,30 @@ mod shell {
                 );
 
                 let app_data = app.path().app_data_dir()?;
-                let state_dir = Workspace::Solo.state_dir(&app_data);
+                let workspace_store = WorkspaceStore::new(&app_data);
+                let persisted = workspace_store.load();
+                let profile = CorporateProfile::load(&app_data);
+                let effective_corporate =
+                    persisted == WorkspaceMode::Corporate && profile.is_some();
+                let workspace = if effective_corporate {
+                    profile
+                        .as_ref()
+                        .and_then(|profile| Workspace::corporate(&profile.org_slug).ok())
+                        .unwrap_or(Workspace::Solo)
+                } else {
+                    Workspace::Solo
+                };
+                let state_dir = workspace.state_dir(&app_data);
+                let corporate_identity = state_dir.join("identity.jwt");
+                if effective_corporate {
+                    // The daemon exits when --identity-file is missing; an
+                    // empty file is accepted until a valid token arrives.
+                    std::fs::create_dir_all(&state_dir)?;
+                    crate::identity::token_file::ensure(&corporate_identity)?;
+                }
                 let nicknames = NicknameStore::new(&state_dir);
-                let settings = SettingsStore::new(&state_dir);
+                // Settings remain Solo-only.
+                let settings = SettingsStore::new(&Workspace::Solo.state_dir(&app_data));
                 let stored = settings.load(fallback_relay.as_deref());
                 let exe_dir = std::env::current_exe()
                     .ok()
@@ -307,24 +575,46 @@ mod shell {
                     .unwrap_or_else(|| PathBuf::from("."));
                 let daemon_path =
                     resolve_daemon_path(std::env::var_os("SETU_DAEMON_PATH"), &exe_dir);
-                let config = build_config(
-                    daemon_path.clone(),
-                    fallback_relay.clone(),
-                    &stored,
-                    computer_name(),
-                );
+                let config = match (effective_corporate, profile.as_ref()) {
+                    (true, Some(profile)) => {
+                        // The profile relay is authoritative; SETU_RELAY_URL
+                        // never applies to a corporate workspace.
+                        Some(DaemonConfig {
+                            daemon_path: daemon_path.clone(),
+                            relay: profile.relay.clone(),
+                            label: stored.label.clone().or_else(computer_name),
+                            adb_path: None,
+                            relay_pin: Some(profile.relay_pin.clone()),
+                            proxy: None,
+                            corporate: Some(CorporateFlags {
+                                identity_file: corporate_identity.clone(),
+                                policy_file: profile.policy_file.clone(),
+                            }),
+                        })
+                    }
+                    _ => build_config(
+                        daemon_path.clone(),
+                        fallback_relay.clone(),
+                        &stored,
+                        computer_name(),
+                    ),
+                };
                 let initial = match &config {
                     Some(_) => AppStatus::Starting,
                     None => AppStatus::NotConfigured,
                 };
+                let initial_corporate = corporate::status(
+                    profile.as_ref(),
+                    persisted,
+                    config.is_some(),
+                    None,
+                    false,
+                    None,
+                );
                 let supervisor = config.map(|config| {
+                    let workspace = workspace.clone();
                     tauri::async_runtime::block_on(async move {
-                        Supervisor::start(
-                            Workspace::Solo,
-                            app_data,
-                            config,
-                            SupervisorOptions::default(),
-                        )
+                        Supervisor::start(workspace, app_data, config, SupervisorOptions::default())
                     })
                 });
 
@@ -343,6 +633,14 @@ mod shell {
                 let (watcher, adb_status) =
                     tauri::async_runtime::block_on(async move { adb::start(server) });
 
+                let corporate_watch = if effective_corporate {
+                    states
+                        .as_ref()
+                        .map(|states| (states.clone(), corporate_identity.clone()))
+                } else {
+                    None
+                };
+
                 app.manage(AppState {
                     status: Mutex::new(initial),
                     supervisor,
@@ -355,9 +653,108 @@ mod shell {
                     quit_latch: QuitLatch::default(),
                     _adb: watcher,
                     adb_status: adb_status.clone(),
+                    effective_corporate,
+                    profile,
+                    workspace_store,
+                    corporate: Mutex::new(initial_corporate),
+                    corporate_subject: Mutex::new(None),
+                    corporate_identity,
+                    sign_in_flight: SignInFlight::default(),
+                    rotation: std::sync::Mutex::new(None),
                 });
 
                 setup_tray(app.handle())?;
+
+                if let Some((mut states, identity_file)) = corporate_watch {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let mut last_generation: Option<u64> = None;
+                        loop {
+                            let state = states.borrow_and_update().clone();
+                            if let Some(managed) = handle.try_state::<AppState>() {
+                                match &state {
+                                    DaemonState::Ready {
+                                        client, generation, ..
+                                    } => {
+                                        let generation = *generation;
+                                        {
+                                            let mut status = lock_corporate(&managed);
+                                            status.starting = false;
+                                        }
+                                        if last_generation != Some(generation) {
+                                            last_generation = Some(generation);
+                                            let identity = corporate::validate_identity(
+                                                Some(client.clone()),
+                                                &identity_file,
+                                            )
+                                            .await;
+                                            {
+                                                let mut status = lock_corporate(&managed);
+                                                match identity {
+                                                    IdentityState::SignedOut => {
+                                                        status.signed_in = None;
+                                                        status.needs_sign_in = false;
+                                                        status.problem = None;
+                                                        *managed
+                                                            .corporate_subject
+                                                            .lock()
+                                                            .unwrap_or_else(
+                                                                PoisonError::into_inner,
+                                                            ) = None;
+                                                    }
+                                                    IdentityState::SignedIn {
+                                                        subject,
+                                                        expires_at,
+                                                    } => {
+                                                        status.signed_in =
+                                                            Some(corporate::SignedIn {
+                                                                subject: subject.clone(),
+                                                                expires_at,
+                                                            });
+                                                        status.needs_sign_in = false;
+                                                        status.problem = None;
+                                                        *managed
+                                                            .corporate_subject
+                                                            .lock()
+                                                            .unwrap_or_else(
+                                                                PoisonError::into_inner,
+                                                            ) = Some(subject);
+                                                    }
+                                                    IdentityState::Expired => {
+                                                        status.signed_in = None;
+                                                        status.needs_sign_in = true;
+                                                        status.problem = Some(Problem::Expired);
+                                                    }
+                                                    IdentityState::Invalid => {
+                                                        status.signed_in = None;
+                                                        status.needs_sign_in = true;
+                                                        status.problem =
+                                                            Some(Problem::InvalidToken);
+                                                    }
+                                                    IdentityState::DaemonError => {
+                                                        status.signed_in = None;
+                                                        status.needs_sign_in = true;
+                                                        status.problem = Some(Problem::Daemon);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    DaemonState::Starting | DaemonState::Restarting { .. } => {
+                                        lock_corporate(&managed).starting = true;
+                                    }
+                                    _ => {
+                                        lock_corporate(&managed).starting = false;
+                                    }
+                                }
+                                publish_corporate(&handle, &managed);
+                            }
+                            if states.changed().await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
 
                 {
                     let handle = app.handle().clone();

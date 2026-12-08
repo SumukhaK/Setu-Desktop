@@ -38,7 +38,9 @@ export type HubEvent =
       device_id: string;
       tunnel_id: string;
       transport: string;
-    };
+    }
+  | { type: "token_updated"; subject: string; expires_at: string }
+  | { type: "identity_rejected" };
 
 export type HubMessage =
   | {
@@ -142,6 +144,12 @@ function reduceEvent(
     return state;
   }
   const event = message.event;
+
+  // Credential events are consumed by the corporate port, not the session
+  // store (DT-14).
+  if (event.type === "token_updated" || event.type === "identity_rejected") {
+    return state;
+  }
 
   if (event.type === "listening" || event.type === "session_up") {
     const previous = state.live[event.session];

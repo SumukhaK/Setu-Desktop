@@ -1,6 +1,7 @@
 //! Native commands that never import Tauri (AD-1, AD-12).
 
 pub mod audit;
+pub mod corporate;
 pub mod devices;
 pub mod diagnostics;
 pub mod pair_adb;

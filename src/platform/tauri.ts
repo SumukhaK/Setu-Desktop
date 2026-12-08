@@ -26,6 +26,14 @@ import type {
 import type { ConnectOutcome, PairPort } from "../features/pair/pairPort";
 import type { PairAdbOutcome, PairAdbPort } from "../features/pair-adb/pairAdbPort";
 import type { SessionPort, StopOutcome } from "../features/session/sessionPort";
+import type {
+  CorporatePort,
+  CorporateStatus,
+  CorporateTokenEvent,
+  SignInOutcome,
+  SwitchOutcome,
+  WorkspaceMode,
+} from "../features/corporate/corporatePort";
 import type { HubMessage } from "../state/sessionStore";
 import type { SessionHubPort } from "../state/useSessions";
 
@@ -93,6 +101,41 @@ export const tauriSessionHubPort: SessionHubPort = {
   subscribe(onMessage) {
     return listen<HubMessage>("session-hub", (event) => {
       onMessage(event.payload);
+    });
+  },
+};
+
+export const tauriCorporatePort: CorporatePort = {
+  status() {
+    return invoke<CorporateStatus>("corporate_status");
+  },
+  signIn() {
+    return invoke<SignInOutcome>("corporate_sign_in");
+  },
+  switchWorkspace(mode: WorkspaceMode) {
+    return invoke<SwitchOutcome>("workspace_switch", { mode });
+  },
+  subscribeStatus(onStatus) {
+    return listen<CorporateStatus>("corporate-status", (event) => {
+      onStatus(event.payload);
+    });
+  },
+  subscribeToken(onEvent) {
+    return listen<HubMessage>("session-hub", (event) => {
+      const message = event.payload;
+      if (message.kind !== "event") {
+        return;
+      }
+      if (message.event.type === "token_updated") {
+        const update: CorporateTokenEvent = {
+          kind: "updated",
+          subject: message.event.subject,
+          expires_at: message.event.expires_at,
+        };
+        onEvent(update);
+      } else if (message.event.type === "identity_rejected") {
+        onEvent({ kind: "rejected" });
+      }
     });
   },
 };
