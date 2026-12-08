@@ -1,6 +1,12 @@
 import { StatusStrip } from "../daemon/StatusStrip";
 import type { DaemonPort } from "../daemon/status";
 import type { AdbPort, AdbSnapshot } from "../features/adb/adbStatus";
+import { SignIn } from "../features/corporate/SignIn";
+import type {
+  CorporateProblem,
+  CorporateSignedIn,
+  SignInOutcome,
+} from "../features/corporate/corporatePort";
 import { PairDialog } from "../features/pair/PairDialog";
 import type { PairAdbPort } from "../features/pair-adb/pairAdbPort";
 import type { ConnectOutcome, PairPort } from "../features/pair/pairPort";
@@ -35,6 +41,17 @@ export function WorkspacePage({
   onDismissEnded,
   reconnect,
   onMoveToTray,
+  mode = "solo",
+  org = null,
+  relay = null,
+  starting = false,
+  signedIn = null,
+  needsSignIn = false,
+  problem = null,
+  signInOutcome = null,
+  signInBusy = false,
+  tokenRejected = false,
+  onSignIn,
 }: {
   port: DaemonPort;
   sessions: readonly LiveSession[];
@@ -54,8 +71,20 @@ export function WorkspacePage({
   onDismissEnded: (sessionId: string) => void;
   reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
   onMoveToTray?: () => void;
+  mode?: "solo" | "corporate";
+  org?: string | null;
+  relay?: string | null;
+  starting?: boolean;
+  signedIn?: CorporateSignedIn | null;
+  needsSignIn?: boolean;
+  problem?: CorporateProblem | null;
+  signInOutcome?: SignInOutcome | null;
+  signInBusy?: boolean;
+  tokenRejected?: boolean;
+  onSignIn?: () => void;
 }) {
   const count = sessions.length;
+  const corporate = mode === "corporate";
   const line =
     count === 0 ? "No live sessions" : `${String(count)} live session${count === 1 ? "" : "s"}`;
 
@@ -64,7 +93,17 @@ export function WorkspacePage({
       <header className="page-heading">
         <div>
           <h1 tabIndex={-1}>Workspace</h1>
-          <p>This computer · Solo · Local-first</p>
+          <p>
+            {corporate
+              ? `This computer · ${org ?? "Corporate"} · Corporate policy`
+              : "This computer · Solo · Local-first"}
+          </p>
+          {corporate && signedIn !== null && !needsSignIn && (
+            <p className="muted">
+              Signed in as {signedIn.subject} · Expires{" "}
+              {new Date(signedIn.expires_at).toLocaleString()}
+            </p>
+          )}
         </div>
         {onMoveToTray !== undefined && (
           <button type="button" className="button secondary" onClick={onMoveToTray}>
@@ -72,7 +111,29 @@ export function WorkspacePage({
           </button>
         )}
       </header>
+      {problem === "profile" && (
+        <p role="alert" className="notice">
+          Corporate configuration is missing or invalid. Ask your IT administrator.
+        </p>
+      )}
+      {tokenRejected && (
+        <p role="alert" className="notice">
+          The new token was rejected. Sign in again.
+        </p>
+      )}
       <StatusStrip port={port} />
+      {corporate && (signedIn === null || needsSignIn) && onSignIn !== undefined && (
+        <SignIn
+          org={org}
+          relay={relay}
+          starting={starting}
+          busy={signInBusy}
+          needsSignIn={needsSignIn}
+          problem={problem}
+          outcome={signInOutcome}
+          onSignIn={onSignIn}
+        />
+      )}
       <p>{line}</p>
       {ended.map((session) => (
         <EndedNotice
@@ -95,7 +156,12 @@ export function WorkspacePage({
           clipboard={clipboard}
         />
       ))}
-      {pairPort !== undefined && (
+      {corporate && (
+        <p className="muted">
+          Device access is managed by your organization. The directory arrives in DT-15.
+        </p>
+      )}
+      {pairPort !== undefined && !corporate && (
         <>
           <button type="button" className="button primary" onClick={onPair}>
             <Icon name="plus" />

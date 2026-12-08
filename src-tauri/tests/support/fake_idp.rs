@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -39,7 +39,7 @@ fn main() {
     }
 }
 
-fn serve(mut stream: TcpStream, dir: &PathBuf, subject: &str) -> std::io::Result<()> {
+fn serve(mut stream: TcpStream, dir: &Path, subject: &str) -> std::io::Result<()> {
     let Some((method, target, body)) = read_request(&mut stream) else {
         return Ok(());
     };

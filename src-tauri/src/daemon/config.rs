@@ -3,6 +3,91 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+/// Why a relay value was rejected; the settings UI maps these to its fields.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum RelayProblem {
+    Format,
+    HasCredentials,
+}
+
+pub(crate) fn valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port
+            .parse::<u32>()
+            .is_ok_and(|value| (1..=65535).contains(&value))
+}
+
+/// `host:port` with a DNS/reg-name host or a bracketed IPv6-ish literal.
+pub(crate) fn valid_host_port(value: &str) -> bool {
+    if let Some(rest) = value.strip_prefix('[') {
+        let Some((host, port)) = rest.split_once("]:") else {
+            return false;
+        };
+        return !host.is_empty()
+            && host
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.'))
+            && valid_port(port);
+    }
+    let Some((host, port)) = value.split_once(':') else {
+        return false;
+    };
+    if port.contains(':') {
+        return false;
+    }
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && valid_port(port)
+}
+
+pub(crate) fn authority_before<'a>(value: &'a str, stops: &[char]) -> (&'a str, &'a str) {
+    let end = value.find(stops).unwrap_or(value.len());
+    (&value[..end], &value[end..])
+}
+
+/// Empty stays `None`; otherwise `ws://`, `wss://` or `host:port`.
+pub(crate) fn validate_relay(value: &str) -> Result<Option<String>, RelayProblem> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.chars().any(char::is_whitespace) {
+        return Err(RelayProblem::Format);
+    }
+    if let Some((scheme, rest)) = value.split_once("://") {
+        if !scheme.eq_ignore_ascii_case("ws") && !scheme.eq_ignore_ascii_case("wss") {
+            return Err(RelayProblem::Format);
+        }
+        let (authority, _) = authority_before(rest, &['/', '?', '#']);
+        if authority.is_empty() {
+            return Err(RelayProblem::Format);
+        }
+        if authority.contains('@') {
+            return Err(RelayProblem::HasCredentials);
+        }
+        return Ok(Some(value.to_owned()));
+    }
+    if !valid_host_port(value) {
+        return Err(RelayProblem::Format);
+    }
+    Ok(Some(value.to_owned()))
+}
+
+/// Empty stays `None`; a pin is 64 hex characters with optional colons,
+/// returned compact and lower-case.
+pub(crate) fn validate_pin(value: &str) -> Result<Option<String>, ()> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let compact = value.replace(':', "");
+    if compact.len() != 64 || !compact.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(());
+    }
+    Ok(Some(compact.to_ascii_lowercase()))
+}
+
 /// Corporate-mode flags: the identity file and the policy file.
 #[derive(Clone)]
 pub struct CorporateFlags {

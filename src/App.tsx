@@ -4,6 +4,14 @@ import { DevicesPage } from "./app/DevicesPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { AuditPage } from "./features/audit/AuditPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { WorkspaceSwitch } from "./features/corporate/WorkspaceSwitch";
+import type {
+  CorporatePort,
+  CorporateStatus,
+  SignInOutcome,
+  SwitchOutcome,
+  WorkspaceMode,
+} from "./features/corporate/corporatePort";
 import { QuitConfirm } from "./app/QuitConfirm";
 import { Shell } from "./app/Shell";
 import type { Page } from "./app/Shell";
@@ -43,6 +51,8 @@ export function App({
   diagnosticsPort,
   settingsPort,
   auditPort,
+  corporate,
+  initialCorporate,
 }: {
   port: DaemonPort;
   hubPort: SessionHubPort;
@@ -57,6 +67,8 @@ export function App({
   diagnosticsPort?: DiagnosticsPort;
   settingsPort?: SettingsPort;
   auditPort?: AuditPort;
+  corporate?: CorporatePort;
+  initialCorporate?: CorporateStatus | null;
 }) {
   const stopPort = sessionPort ?? noSessionPort;
   const targetClipboard = clipboard ?? noClipboard;
@@ -72,8 +84,21 @@ export function App({
   const [pairDraft, setPairDraft] = useState("");
   const quitStarted = useRef(false);
   const live = Object.values(sessions.live);
+  const [corporateStatus, setCorporateStatus] = useState<CorporateStatus | null>(
+    initialCorporate ?? null,
+  );
+  const [bootstrapFailed, setBootstrapFailed] = useState(initialCorporate === null);
+  const [signInOutcome, setSignInOutcome] = useState<SignInOutcome | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [tokenRejected, setTokenRejected] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchOutcome, setSwitchOutcome] = useState<SwitchOutcome | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const mode = corporateStatus?.mode ?? "solo";
+  const corporateMode = mode === "corporate";
+  const org = corporateStatus?.org ?? null;
   const items: Page[] = ["workspace"];
-  if (devicesPort !== undefined) {
+  if (devicesPort !== undefined && !corporateMode) {
     items.push("devices");
   }
   if (auditPort !== undefined) {
@@ -82,7 +107,7 @@ export function App({
   if (diagnosticsPort !== undefined) {
     items.push("diagnostics");
   }
-  if (settingsPort !== undefined) {
+  if (settingsPort !== undefined && !corporateMode) {
     items.push("settings");
   }
   const endedNotices = sessions.ended.filter(
@@ -124,6 +149,124 @@ export function App({
     };
   }, [windowPort]);
 
+  // The initial status is fetched by main.tsx before the first render; a
+  // failed fetch or a rejected subscribe is a blocking alert, never a silent
+  // Solo fallback (the Rust start is authoritative).
+  useEffect(() => {
+    if (corporate === undefined) {
+      return;
+    }
+    const lifecycle: {
+      active: boolean;
+      stops: Array<() => void>;
+    } = { active: true, stops: [] };
+    const remember = (stop: () => void) => {
+      if (lifecycle.active) {
+        lifecycle.stops.push(stop);
+      } else {
+        stop();
+      }
+    };
+    void (async () => {
+      try {
+        if (initialCorporate === undefined) {
+          const status = await corporate.status();
+          if (lifecycle.active) {
+            setCorporateStatus(status);
+          }
+        }
+        remember(
+          await corporate.subscribeStatus((status) => {
+            if (!lifecycle.active) {
+              return;
+            }
+            setCorporateStatus(status);
+            if (status.signed_in !== null) {
+              setTokenRejected(false);
+            }
+          }),
+        );
+        remember(
+          await corporate.subscribeToken((event) => {
+            if (!lifecycle.active) {
+              return;
+            }
+            if (event.kind === "rejected") {
+              setTokenRejected(true);
+              return;
+            }
+            setCorporateStatus((current) =>
+              current === null
+                ? current
+                : {
+                    ...current,
+                    signed_in: { subject: event.subject, expires_at: event.expires_at },
+                    needs_sign_in: false,
+                    problem: null,
+                  },
+            );
+            setSignInOutcome(null);
+            setTokenRejected(false);
+          }),
+        );
+      } catch {
+        if (lifecycle.active) {
+          setBootstrapFailed(true);
+        }
+      }
+    })();
+    return () => {
+      lifecycle.active = false;
+      for (const stop of lifecycle.stops) {
+        stop();
+      }
+    };
+  }, [corporate, initialCorporate]);
+
+  const signIn = useCallback(() => {
+    if (corporate === undefined || signingIn) {
+      return;
+    }
+    setSigningIn(true);
+    setSignInOutcome(null);
+    void corporate
+      .signIn()
+      .then((outcome) => {
+        setSignInOutcome(outcome);
+        if (outcome.outcome === "signed_in" || outcome.outcome === "save_failed") {
+          setTokenRejected(false);
+        }
+      })
+      .catch(() => {
+        setSignInOutcome({ outcome: "daemon_unavailable" });
+      })
+      .finally(() => {
+        setSigningIn(false);
+      });
+  }, [corporate, signingIn]);
+
+  const chooseWorkspace = useCallback(
+    (target: WorkspaceMode) => {
+      if (corporate === undefined || switching) {
+        return;
+      }
+      setSwitching(true);
+      setSwitchOutcome(null);
+      void corporate
+        .switchWorkspace(target)
+        .then((outcome) => {
+          setSwitchOutcome(outcome);
+        })
+        .catch(() => {
+          setSwitchOutcome({ outcome: "unavailable" });
+        })
+        .finally(() => {
+          setSwitching(false);
+        });
+    },
+    [corporate, switching],
+  );
+
   // A rejected `app_quit` resets the guard so Quit can be retried, hides the
   // confirm and shows the failure alert (UK-04).
   const attemptQuit = useCallback(() => {
@@ -145,8 +288,46 @@ export function App({
     attemptQuit();
   }, [windowPort, quitRequested, live.length, attemptQuit]);
 
+  if (bootstrapFailed) {
+    return (
+      <Shell page={page} onNavigate={setPage} items={[]} mode="solo" org={null}>
+        <p role="alert" className="notice">
+          Couldn't load the workspace. Restart Setu.
+        </p>
+      </Shell>
+    );
+  }
+
   return (
-    <Shell page={page} onNavigate={setPage} items={items}>
+    <Shell
+      page={page}
+      onNavigate={setPage}
+      items={items}
+      mode={mode}
+      org={org}
+      onOpenSwitch={
+        corporate === undefined
+          ? undefined
+          : () => {
+              setSwitchOutcome(null);
+              setSwitchOpen(true);
+            }
+      }
+    >
+      {switchOpen && corporate !== undefined && corporateStatus !== null && (
+        <WorkspaceSwitch
+          current={mode}
+          configured={corporateStatus.configured}
+          org={org}
+          busy={switching}
+          outcome={switchOutcome}
+          onSelect={chooseWorkspace}
+          onClose={() => {
+            setSwitchOpen(false);
+            setSwitchOutcome(null);
+          }}
+        />
+      )}
       {quitError && (
         <p role="alert" className="notice">
           Couldn't quit Setu. Try again.
@@ -187,6 +368,17 @@ export function App({
             setDismissedEnded((current) => new Set(current).add(sessionId));
           }}
           reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
+          mode={mode}
+          org={org}
+          relay={corporateStatus?.relay ?? null}
+          starting={corporateStatus?.starting ?? false}
+          signedIn={corporateStatus?.signed_in ?? null}
+          needsSignIn={corporateStatus?.needs_sign_in ?? false}
+          problem={corporateStatus?.problem ?? null}
+          signInOutcome={signInOutcome}
+          signInBusy={signingIn}
+          tokenRejected={tokenRejected}
+          onSignIn={corporate === undefined ? undefined : signIn}
           onMoveToTray={
             windowPort === undefined
               ? undefined

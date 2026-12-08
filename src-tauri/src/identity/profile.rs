@@ -1,6 +1,203 @@
 //! The provisioned corporate profile and its validation.
 
-// Implementation follows the failing tests below.
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::daemon::config::{authority_before, valid_port, validate_pin, validate_relay};
+
+/// The validated corporate profile. No `Debug`: it holds the relay pin.
+#[derive(Clone)]
+pub struct CorporateProfile {
+    pub org: String,
+    pub org_slug: String,
+    pub relay: String,
+    pub relay_pin: String,
+    pub policy_file: PathBuf,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub redirect_port: u16,
+    pub token_service_url: String,
+}
+
+#[derive(Deserialize)]
+struct ProfileFile {
+    version: u32,
+    org: String,
+    org_slug: String,
+    relay: String,
+    relay_pin: String,
+    policy_file: PathBuf,
+    oidc: OidcFile,
+    token_service_url: String,
+}
+
+#[derive(Deserialize)]
+struct OidcFile {
+    authorization_endpoint: String,
+    token_endpoint: String,
+    client_id: String,
+    scopes: Vec<String>,
+    redirect_port: u16,
+}
+
+impl CorporateProfile {
+    /// `SETU_CORP_PROFILE` (absolute) when set, else
+    /// `<app-data>/setu/corporate-profile.json`. Missing or invalid is `None`.
+    pub fn load(app_data: &Path) -> Option<Self> {
+        let path = match std::env::var_os("SETU_CORP_PROFILE") {
+            Some(value) if !value.is_empty() => {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() {
+                    return None;
+                }
+                path
+            }
+            _ => app_data.join("setu").join("corporate-profile.json"),
+        };
+        let text = std::fs::read_to_string(path).ok()?;
+        Self::parse(&text)
+    }
+
+    /// Validate one profile document. Unknown fields are allowed.
+    pub fn parse(text: &str) -> Option<Self> {
+        let file: ProfileFile = serde_json::from_str(text).ok()?;
+        Self::validate(file).ok()
+    }
+
+    fn validate(file: ProfileFile) -> Result<Self, ()> {
+        if file.version != 1 {
+            return Err(());
+        }
+        let org = file.org.trim();
+        if org.is_empty() || org.chars().count() > 80 {
+            return Err(());
+        }
+        // `Workspace::corporate` is the one slug rule.
+        crate::daemon::Workspace::corporate(&file.org_slug).map_err(|_| ())?;
+
+        let relay = validate_relay(file.relay.trim())
+            .map_err(|_| ())?
+            .ok_or(())?;
+        if !relay.to_ascii_lowercase().starts_with("wss://") {
+            return Err(());
+        }
+        let relay_pin = validate_pin(file.relay_pin.trim())
+            .map_err(|_| ())?
+            .ok_or(())?;
+
+        if !file.policy_file.is_absolute() {
+            return Err(());
+        }
+        let metadata = std::fs::metadata(&file.policy_file).map_err(|_| ())?;
+        if !metadata.is_file() || std::fs::File::open(&file.policy_file).is_err() {
+            return Err(());
+        }
+
+        let oidc = file.oidc;
+        if !valid_endpoint(&oidc.authorization_endpoint)
+            || !valid_endpoint(&oidc.token_endpoint)
+            || !valid_endpoint(&file.token_service_url)
+        {
+            return Err(());
+        }
+        if oidc.client_id.trim().is_empty() {
+            return Err(());
+        }
+        if oidc.scopes.is_empty()
+            || oidc
+                .scopes
+                .iter()
+                .any(|scope| scope.is_empty() || scope.chars().any(char::is_whitespace))
+            || !oidc.scopes.iter().any(|scope| scope == "openid")
+        {
+            return Err(());
+        }
+        if !(1024..=65535).contains(&oidc.redirect_port) {
+            return Err(());
+        }
+
+        Ok(Self {
+            org: org.to_owned(),
+            org_slug: file.org_slug,
+            relay,
+            relay_pin,
+            policy_file: file.policy_file,
+            authorization_endpoint: oidc.authorization_endpoint,
+            token_endpoint: oidc.token_endpoint,
+            client_id: oidc.client_id,
+            scopes: oidc.scopes,
+            redirect_port: oidc.redirect_port,
+            token_service_url: file.token_service_url,
+        })
+    }
+
+    /// `<state_dir>/identity.jwt`, the daemon's `--identity-file`.
+    pub fn identity_file(&self, state_dir: &Path) -> PathBuf {
+        state_dir.join("identity.jwt")
+    }
+}
+
+/// An absolute `https` URL, or `http` only on loopback for the fixture.
+fn valid_endpoint(value: &str) -> bool {
+    if value.chars().any(char::is_whitespace) || value.contains('@') {
+        return false;
+    }
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return false;
+    }
+    let (authority, _) = authority_before(rest, &['/', '?', '#']);
+    let Some(host) = host_of(authority) else {
+        return false;
+    };
+    if scheme == "http" {
+        host.eq_ignore_ascii_case("127.0.0.1") || host.eq_ignore_ascii_case("localhost")
+    } else {
+        true
+    }
+}
+
+fn host_of(authority: &str) -> Option<&str> {
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']')?;
+        if host.is_empty() {
+            return None;
+        }
+        if !suffix.is_empty() {
+            let port = suffix.strip_prefix(':')?;
+            if !valid_port(port) {
+                return None;
+            }
+        }
+        return Some(host);
+    }
+    if let Some((host, port)) = authority.rsplit_once(':') {
+        if host.contains(':') {
+            return None;
+        }
+        if host.is_empty() || !valid_port(port) {
+            return None;
+        }
+        return Some(host);
+    }
+    if authority
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    {
+        Some(authority)
+    } else {
+        None
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -19,13 +216,14 @@ mod tests {
     fn profile_json(policy: &std::path::Path) -> String {
         let policy = policy.join("policy.json");
         let policy = policy.to_string_lossy().replace('\\', "\\\\");
+        let pin_value = pin();
         format!(
             r#"{{
               "version": 1,
               "org": "Northstar QA",
               "org_slug": "northstar-qa",
               "relay": "wss://relay.northstar.example:7000",
-              "relay_pin": "{pin}",
+              "relay_pin": "{pin_value}",
               "policy_file": "{policy}",
               "oidc": {{
                 "authorization_endpoint": "https://idp.example.com/authorize",

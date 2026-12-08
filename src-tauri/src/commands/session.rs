@@ -93,6 +93,16 @@ pub(crate) fn claim_slot(pending: &PendingConnect) -> Option<(oneshot::Receiver<
     Some((cancel_rx, token))
 }
 
+impl PendingConnect {
+    /// Read-only: is a connect (code, device or adb pair) in flight?
+    pub fn is_pending(&self) -> bool {
+        self.slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
 pub async fn connect_with_code(
     client: Option<RpcClient>,
     raw: &str,

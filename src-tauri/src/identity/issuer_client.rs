@@ -1,7 +1,52 @@
 //! The organization's token service: OIDC identity + this machine's public key
 //! in, one Setu JWT out.
 
-// Implementation follows the failing tests below.
+use serde_json::json;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum IssuerError {
+    IssuerRejected,
+}
+
+/// POST exactly `{oidc_id_token, oidc_access_token, public_key}` and return
+/// the Setu JWT. Any non-200, malformed body or missing token is rejected.
+pub async fn exchange(
+    http: &reqwest::Client,
+    url: &str,
+    id_token: &str,
+    access_token: Option<&str>,
+    public_key: &str,
+) -> Result<String, IssuerError> {
+    let body = json!({
+        "oidc_id_token": id_token,
+        "oidc_access_token": access_token.unwrap_or(""),
+        "public_key": public_key,
+    });
+    let response = http
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| IssuerError::IssuerRejected)?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(IssuerError::IssuerRejected);
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| IssuerError::IssuerRejected)?;
+    if bytes.len() > crate::identity::MAX_BODY_BYTES {
+        return Err(IssuerError::IssuerRejected);
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| IssuerError::IssuerRejected)?;
+    value
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .ok_or(IssuerError::IssuerRejected)
+}
 
 #[cfg(test)]
 mod tests {
@@ -58,9 +103,10 @@ mod tests {
 
     async fn one_shot(
         status: &'static str,
-        headers: &'static str,
+        headers: impl Into<String>,
         body: &'static str,
     ) -> (std::net::SocketAddr, tokio::sync::oneshot::Receiver<String>) {
+        let headers = headers.into();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -68,7 +114,7 @@ mod tests {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let request = read_request(&mut stream).await;
             let _ = tx.send(request);
-            respond(&mut stream, status, headers, body).await;
+            respond(&mut stream, status, &headers, body).await;
         });
         (addr, rx)
     }

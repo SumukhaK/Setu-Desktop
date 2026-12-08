@@ -45,7 +45,7 @@ describe("Corporate SignIn (D01)", () => {
       screen.getByRole("heading", { name: "Sign in with your organization" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/browser binds the token to this computer's Setu key/),
+      screen.getByText(/binds your organization token to this computer's Setu key/),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in via SSO" })).toBeEnabled();
   });
@@ -83,17 +83,13 @@ describe("Corporate SignIn (D01)", () => {
   it.each<[SignInOutcome | null, CorporateProblem | null, string]>([
     [{ outcome: "cancelled" }, null, "Sign-in was cancelled."],
     [{ outcome: "expired" }, null, "Your corporate session expired. Sign in via SSO to resume."],
+    [null, "expired", "Your corporate session expired. Sign in via SSO to resume."],
     [
+      { outcome: "invalid_token" },
       null,
-      "expired",
-      "Your corporate session expired. Sign in via SSO to resume.",
-    ],
-    [{ outcome: "invalid_token" }, null, "Your corporate token is invalid. Sign in via SSO to recover."],
-    [
-      null,
-      "invalid_token",
       "Your corporate token is invalid. Sign in via SSO to recover.",
     ],
+    [null, "invalid_token", "Your corporate token is invalid. Sign in via SSO to recover."],
     [
       { outcome: "different_subject" },
       null,
@@ -104,11 +100,7 @@ describe("Corporate SignIn (D01)", () => {
       null,
       "Setu couldn't validate the token. Try again or contact your administrator.",
     ],
-    [
-      null,
-      "daemon",
-      "Setu couldn't validate the token. Try again or contact your administrator.",
-    ],
+    [null, "daemon", "Setu couldn't validate the token. Try again or contact your administrator."],
     [{ outcome: "issuer_rejected" }, null, "Couldn't sign in. Try again."],
     [{ outcome: "daemon_unavailable" }, null, "Couldn't sign in. Try again."],
     [{ outcome: "port_unavailable" }, null, "Couldn't sign in. Try again."],

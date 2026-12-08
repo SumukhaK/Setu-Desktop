@@ -1,6 +1,6 @@
 //! Daemon supervisor: one `setu-daemon` per workspace (AD-6, AD-7).
 
-mod config;
+pub(crate) mod config;
 mod ready_line;
 mod supervisor;
 mod workspace;

@@ -752,6 +752,22 @@ async fn run_corporate(bin_dir: PathBuf) {
         .as_str()
         .is_some_and(|exp| !exp.is_empty()));
 
+    // `auth.set_token` itself emits token_updated; consume it so the file
+    // rotation below is the next credential event.
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let HubMessage::Event {
+                event: HubEvent::TokenUpdated { .. },
+                ..
+            } = next_hub(&mut messages).await
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the set_token event");
+
     // A rewritten identity file rotates live: token_updated within 10 s.
     let second = issue_token(&bin_dir, &idp_dir, &key, "601");
     std::fs::write(&identity, &second).expect("rotate the identity file");

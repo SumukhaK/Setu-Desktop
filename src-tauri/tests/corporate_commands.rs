@@ -14,8 +14,8 @@ use base64::Engine;
 use serde_json::{json, Value};
 use setu_desktop::commands::corporate::{
     ensure_settings_allowed, sign_in, status, validate_identity, workspace_switch, Browser,
-    CorporateStatus, IdentityState, Problem, SignInFlight, SignInOutcome, SignInRequest,
-    SwitchOutcome, MANAGED_SETTINGS,
+    BrowserUnavailable, CorporateStatus, IdentityState, Problem, SignInFlight, SignInOutcome,
+    SignInRequest, SwitchOutcome, MANAGED_SETTINGS,
 };
 use setu_desktop::commands::session::connect_with_device;
 use setu_desktop::commands::PendingConnect;
@@ -53,8 +53,6 @@ fn pin() -> String {
 struct FakeIdp {
     addr: SocketAddr,
     requests: Arc<Mutex<Vec<Value>>>,
-    reject_token: bool,
-    issued: Arc<AtomicUsize>,
 }
 
 impl FakeIdp {
@@ -66,8 +64,6 @@ impl FakeIdp {
         let shared = Self {
             addr,
             requests: Arc::clone(&requests),
-            reject_token,
-            issued: Arc::clone(&issued),
         };
         let requests = Arc::clone(&requests);
         tokio::spawn(async move {
@@ -267,19 +263,30 @@ struct HttpBrowser {
 }
 
 impl Browser for HttpBrowser {
-    fn open(&self, url: &str) -> Result<(), ()> {
-        let (host, target) = split_http_url(url)?;
-        let first = http_get(self.addr, &host, &target)?;
-        let location = header(&first, "location").ok_or(())?;
-        let (host, target) = split_http_url(&location)?;
-        // The redirect points at 127.0.0.1:<redirect_port>.
-        let addr: SocketAddr = host.parse().map_err(|_| ())?;
-        let response = http_get(addr, &host, &target)?;
-        if response.starts_with("HTTP/1.1 200") {
-            Ok(())
-        } else {
-            Err(())
-        }
+    fn open(&self, url: &str) -> Result<(), BrowserUnavailable> {
+        // Return at once, like the real launcher: the test callback server is
+        // only started after this returns, so the request runs off-thread.
+        let addr = self.addr;
+        let url = url.to_owned();
+        std::thread::spawn(move || {
+            let _ = open_following(addr, &url);
+        });
+        Ok(())
+    }
+}
+
+fn open_following(addr: SocketAddr, url: &str) -> Result<(), ()> {
+    let (host, target) = split_http_url(url)?;
+    let first = http_get(addr, &host, &target)?;
+    let location = header(&first, "location").ok_or(())?;
+    let (host, target) = split_http_url(&location)?;
+    // The redirect points at 127.0.0.1:<redirect_port>.
+    let addr: SocketAddr = host.parse().map_err(|_| ())?;
+    let response = http_get(addr, &host, &target)?;
+    if response.starts_with("HTTP/1.1 200") {
+        Ok(())
+    } else {
+        Err(())
     }
 }
 
@@ -366,7 +373,7 @@ async fn sign_in_once(
     let (profile, policy_dir) = profile(&idp, free_port());
     let dir = tempfile::tempdir().expect("identity dir");
     let identity_path = dir.path().join("identity.jwt");
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let http = identity::http_client().expect("http");
     let browser = HttpBrowser { addr: idp.addr };
     let flight = SignInFlight::default();
@@ -399,7 +406,7 @@ async fn sign_in_success_reads_the_key_calls_set_token_once_and_writes_the_file(
     set_token_ok(&daemon);
 
     let (result, dir) = sign_in_once(&daemon, None).await;
-    match result.outcome {
+    match &result.outcome {
         SignInOutcome::SignedIn {
             subject,
             expires_at,
@@ -548,7 +555,7 @@ async fn a_second_sign_in_is_in_progress() {
     let idp = FakeIdp::start(false).await;
     let (profile, _policy) = profile(&idp, free_port());
     let dir = tempfile::tempdir().expect("identity dir");
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let http = identity::http_client().expect("http");
     let browser = HttpBrowser { addr: idp.addr };
     let result = sign_in(SignInRequest {
@@ -574,7 +581,7 @@ async fn the_identity_file_maps_to_each_startup_state() {
     let identity_path = dir.path().join("identity.jwt");
 
     let daemon = FakeDaemon::start().await;
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     token_file::ensure(&identity_path).expect("empty file");
     assert!(matches!(
         validate_identity(Some(client.clone()), &identity_path).await,
@@ -595,7 +602,8 @@ async fn the_identity_file_maps_to_each_startup_state() {
     }
 
     let expired = FakeDaemon::start().await;
-    let expired_client = RpcClient::connect(expired.addr()).await.expect("client");
+    let (expired_client, _notifications) =
+        RpcClient::connect(expired.addr()).await.expect("client");
     expired.reply_with_error(
         "auth.set_token",
         json!({ "code": -32016, "message": "expired" }),
@@ -628,7 +636,7 @@ fn session_list(count: usize) -> Value {
 async fn a_switch_with_live_sessions_is_refused() {
     let daemon = FakeDaemon::start().await;
     daemon.reply_with("session.list", session_list(2));
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let dir = tempfile::tempdir().expect("dir");
     let store = WorkspaceStore::new(dir.path());
     let outcome = workspace_switch(
@@ -659,8 +667,10 @@ async fn a_switch_with_a_pending_connect_is_refused() {
     );
     let control = FakeDaemon::start().await;
     control.reply_with("session.list", session_list(0));
-    let connect_client = RpcClient::connect(connector.addr()).await.expect("client");
-    let control_client = RpcClient::connect(control.addr()).await.expect("client");
+    let (connect_client, _notifications) =
+        RpcClient::connect(connector.addr()).await.expect("client");
+    let (control_client, _notifications) =
+        RpcClient::connect(control.addr()).await.expect("client");
     let pending = Arc::new(PendingConnect::default());
     let shared = Arc::clone(&pending);
     let task =
@@ -691,7 +701,7 @@ async fn a_failed_session_list_does_not_switch() {
         "session.list",
         json!({ "code": -32011, "message": "unavailable" }),
     );
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let dir = tempfile::tempdir().expect("dir");
     let store = WorkspaceStore::new(dir.path());
     let outcome = workspace_switch(
@@ -710,7 +720,7 @@ async fn a_failed_session_list_does_not_switch() {
 async fn a_clear_switch_persists_and_reports_the_attachment() {
     let daemon = FakeDaemon::start().await;
     daemon.reply_with("session.list", session_list(0));
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let dir = tempfile::tempdir().expect("dir");
     let store = WorkspaceStore::new(dir.path());
     let outcome = workspace_switch(
@@ -782,6 +792,7 @@ async fn stopping_after_an_attached_switch_leaves_the_daemon_reachable() {
         } => (*attached, client.clone()),
         _ => panic!("expected Ready"),
     };
+    drop(ready);
     assert!(attached);
 
     daemon.reply_with("session.list", session_list(0));
@@ -868,7 +879,7 @@ async fn one_refresh_calls_set_token_and_writes_the_file() {
     let (profile, _policy) = profile(&idp, 45871);
     let daemon = FakeDaemon::start().await;
     set_token_ok(&daemon);
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let dir = tempfile::tempdir().expect("dir");
     let identity_path = dir.path().join("identity.jwt");
     token_file::write(&identity_path, "OLD").expect("old");
@@ -915,7 +926,7 @@ async fn a_failed_refresh_sets_needs_sign_in_and_leaves_the_file_alone() {
     let idp = FakeIdp::start(true).await;
     let (profile, _policy) = profile(&idp, 45871);
     let daemon = FakeDaemon::start().await;
-    let client = RpcClient::connect(daemon.addr()).await.expect("client");
+    let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let dir = tempfile::tempdir().expect("dir");
     let identity_path = dir.path().join("identity.jwt");
     token_file::write(&identity_path, "OLD").expect("old");
@@ -960,7 +971,7 @@ fn every_bridge_outcome_uses_snake_case_tags() {
         SignInOutcome::TimedOut,
     ];
     for outcome in cases {
-        let value = serde_json::to_value(&outcome).expect("json");
+        let value = serde_json::to_value(outcome).expect("json");
         let tag = value["outcome"].as_str().expect("outcome tag");
         assert!(
             tag.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
@@ -975,7 +986,15 @@ fn every_bridge_outcome_uses_snake_case_tags() {
         SwitchOutcome::SaveFailed,
     ];
     for outcome in switches {
-        let value = serde_json::to_value(&outcome).expect("json");
+        let value = serde_json::to_value(outcome).expect("json");
         assert!(value["outcome"].is_string());
     }
+}
+
+#[tokio::test]
+async fn the_fake_daemon_notification_helpers_are_available() {
+    let daemon = FakeDaemon::start().await;
+    daemon.notify("event", json!({ "type": "listening" })).await;
+    daemon.send_raw(b"\n").await;
+    daemon.close().await;
 }

@@ -60,6 +60,15 @@ pub enum HubEvent {
         tunnel_id: String,
         transport: String,
     },
+    /// `auth.set_token` accepted a token. No `session` and no `token_id`
+    /// (AD-11): the subject and credential expiry are all the page sees.
+    TokenUpdated {
+        subject: String,
+        expires_at: String,
+    },
+    /// The daemon rejected the written identity file. Field-free: no path and
+    /// no error text.
+    IdentityRejected,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -109,10 +118,40 @@ pub fn parse_notification(notification: &Notification) -> Parsed {
 }
 
 /// Only §1.5 types with every required field of the right type cross the
-/// bridge. Error strings (`retrying.error`, `session_down.error`) are dropped.
+/// bridge. Error strings (`retrying.error`, `session_down.error`, the
+/// identity-file `error.path`/`error.error`) are dropped. `token_updated` and
+/// the identity-file rejection carry no `session`, so they parse before the
+/// session check.
 fn parse_event(params: &Value) -> Option<HubEvent> {
     let typ = params.get("type").and_then(Value::as_str)?;
     let fields = params.get("fields");
+    if typ == "token_updated" {
+        let fields = fields?;
+        let text = |key: &str| fields.get(key).and_then(Value::as_str);
+        let subject = text("subject")?;
+        let expires_at = text("expires_at")?;
+        if subject.is_empty() || expires_at.is_empty() {
+            return None;
+        }
+        return Some(HubEvent::TokenUpdated {
+            subject: subject.to_owned(),
+            expires_at: expires_at.to_owned(),
+        });
+    }
+    if typ == "error" {
+        if params
+            .get("session")
+            .and_then(Value::as_str)
+            .is_some_and(|session| !session.is_empty())
+        {
+            return None;
+        }
+        let fields = fields?;
+        if fields.get("source").and_then(Value::as_str) == Some("identity_file") {
+            return Some(HubEvent::IdentityRejected);
+        }
+        return None;
+    }
     if typ == "audit" {
         return parse_audit_session_start(fields);
     }

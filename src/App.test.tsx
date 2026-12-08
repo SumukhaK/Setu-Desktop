@@ -934,27 +934,41 @@ describe("App corporate workspace (DT-14)", () => {
   function fakeCorporate(initial: CorporateStatus) {
     let pushStatus: (status: CorporateStatus) => void = () => undefined;
     let pushToken: (event: CorporateTokenEvent) => void = () => undefined;
+    let markStatus: () => void = () => undefined;
+    let markToken: () => void = () => undefined;
+    const statusReady = new Promise<void>((resolve) => {
+      markStatus = resolve;
+    });
+    const tokenReady = new Promise<void>((resolve) => {
+      markToken = resolve;
+    });
     const signIn = vi.fn(() => Promise.resolve<SignInOutcome>({ outcome: "cancelled" }));
+    const status = vi.fn(() => Promise.resolve(initial));
     const switchWorkspace = vi.fn(() =>
       Promise.resolve<SwitchOutcome>({ outcome: "restarting", attached: false }),
     );
     const port: CorporatePort = {
-      status: vi.fn(() => Promise.resolve(initial)),
+      status,
       signIn,
       switchWorkspace,
       subscribeStatus(cb) {
         pushStatus = cb;
+        markStatus();
         return Promise.resolve(() => undefined);
       },
       subscribeToken(cb) {
         pushToken = cb;
+        markToken();
         return Promise.resolve(() => undefined);
       },
     };
     return {
       port,
       signIn,
+      status,
       switchWorkspace,
+      statusReady,
+      tokenReady,
       pushStatus: (status: CorporateStatus) => {
         pushStatus(status);
       },
@@ -975,7 +989,7 @@ describe("App corporate workspace (DT-14)", () => {
       />,
     );
     await waitFor(() => {
-      expect(corporate.port.status).not.toHaveBeenCalled();
+      expect(corporate.status).not.toHaveBeenCalled();
     });
     expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
     expect(screen.getByText("This computer · Solo · Local-first")).toBeInTheDocument();
@@ -991,6 +1005,8 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
         settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+        diagnosticsPort={{ run: vi.fn() }}
+        auditPort={{ status: vi.fn(), export: vi.fn() }}
         pairPort={pairPort}
       />,
     );
@@ -1021,6 +1037,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedIn}
       />,
     );
+    await corporate.tokenReady;
     act(() => {
       push(liveSnapshot);
     });
@@ -1040,9 +1057,7 @@ describe("App corporate workspace (DT-14)", () => {
         new Date("2026-12-08T10:30:00Z").toLocaleString(),
       );
     });
-    expect(document.body.textContent).toContain(
-      new Date("2026-12-09T11:00:00Z").toLocaleString(),
-    );
+    expect(document.body.textContent).toContain(new Date("2026-12-09T11:00:00Z").toLocaleString());
   });
 
   it("shows the rejection copy after identity_rejected", async () => {
@@ -1055,6 +1070,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedIn}
       />,
     );
+    await corporate.tokenReady;
     act(() => {
       corporate.pushToken({ kind: "rejected" });
     });
@@ -1073,6 +1089,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedIn}
       />,
     );
+    await corporate.statusReady;
     act(() => {
       corporate.pushStatus({
         ...signedIn,
@@ -1082,9 +1099,7 @@ describe("App corporate workspace (DT-14)", () => {
       });
     });
     expect(
-      await screen.findByText(
-        "Your corporate session expired. Sign in via SSO to resume.",
-      ),
+      await screen.findByText("Your corporate session expired. Sign in via SSO to resume."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in via SSO" })).toBeInTheDocument();
   });
@@ -1103,34 +1118,26 @@ describe("App corporate workspace (DT-14)", () => {
       />,
     );
     expect(
-      screen.getByText(
-        "Corporate configuration is missing or invalid. Ask your IT administrator.",
-      ),
+      screen.getByText("Corporate configuration is missing or invalid. Ask your IT administrator."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
   });
 
   it("shows a blocking alert when the initial status cannot be loaded", () => {
     const { port } = fakeCorporate(solo);
-    render(
-      <App
-        port={daemonPort}
-        hubPort={hubPort}
-        corporate={port}
-        initialCorporate={null}
-      />,
+    render(<App port={daemonPort} hubPort={hubPort} corporate={port} initialCorporate={null} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load the workspace. Restart Setu.",
     );
-    expect(
-      screen.getByRole("alert"),
-    ).toHaveTextContent("Couldn't load the workspace. Restart Setu.");
     expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
   });
 
   it("opens the switch dialog and reports a refused switch", async () => {
     const corporate = fakeCorporate(signedIn);
-    corporate.port.switchWorkspace = vi.fn(() =>
+    const switchMock = vi.fn(() =>
       Promise.resolve<SwitchOutcome>({ outcome: "live_sessions", count: 1 }),
     );
+    corporate.port.switchWorkspace = switchMock;
     render(
       <App
         port={daemonPort}
@@ -1144,7 +1151,7 @@ describe("App corporate workspace (DT-14)", () => {
     expect(
       await screen.findByText("End your live sessions before switching workspaces."),
     ).toBeInTheDocument();
-    expect(corporate.port.switchWorkspace).toHaveBeenCalledWith("solo");
+    expect(switchMock).toHaveBeenCalledWith("solo");
   });
 
   it("never renders a token, OIDC token or auth URL", () => {
@@ -1157,7 +1164,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedIn}
       />,
     );
-    const text = document.body.textContent ?? "";
+    const text = document.body.textContent;
     expect(text).not.toContain("HEADER.PAYLOAD.SIGNATURE");
     expect(text).not.toContain("OIDC-REFRESH");
     expect(text).not.toContain("OIDC-ACCESS");

@@ -45,8 +45,7 @@ export type SwitchOutcome =
   | { outcome: "save_failed" };
 
 export type CorporateTokenEvent =
-  | { kind: "updated"; subject: string; expires_at: string }
-  | { kind: "rejected" };
+  { kind: "updated"; subject: string; expires_at: string } | { kind: "rejected" };
 
 export interface CorporatePort {
   status(): Promise<CorporateStatus>;

@@ -12,7 +12,8 @@ export type IconName =
   | "report"
   | "inbox"
   | "shield"
-  | "monitor";
+  | "monitor"
+  | "down";
 
 const paths: Record<IconName, ReactNode> = {
   grid: (
@@ -58,6 +59,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M12 17v4M8 21h8" />
     </>
   ),
+  down: <path d="m6 9 6 6 6-6" />,
 };
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {

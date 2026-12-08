@@ -1,7 +1,311 @@
 //! OIDC Authorization Code + PKCE: verifier/challenge, authorize URL, the
 //! loopback callback, and the code/refresh exchanges.
 
-// Implementation follows the failing tests below.
+use std::time::Duration;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const CALLBACK_PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>Setu</title><p>Sign-in received. You can close this tab and return to Setu.</p>";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum OidcError {
+    IssuerRejected,
+}
+
+/// A PKCE verifier and its S256 challenge. No `Debug`: the verifier is a
+/// single-use credential (AD-5).
+pub struct Pkce {
+    verifier: String,
+    challenge: String,
+}
+
+impl Pkce {
+    pub fn verifier(&self) -> &str {
+        &self.verifier
+    }
+
+    pub fn challenge(&self) -> &str {
+        &self.challenge
+    }
+}
+
+/// 32 random bytes as a 43-character base64url verifier, and its S256
+/// challenge (RFC 7636).
+pub fn generate_pkce() -> Option<Pkce> {
+    let verifier = random_token()?;
+    let challenge = code_challenge(&verifier);
+    Some(Pkce {
+        verifier,
+        challenge,
+    })
+}
+
+/// 32 random bytes, base64url without padding.
+pub fn random_token() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub fn code_challenge(verifier: &str) -> String {
+    let digest = Sha256::digest(verifier.as_bytes());
+    URL_SAFE_NO_PAD.encode(digest)
+}
+
+pub struct AuthorizeParams<'a> {
+    pub client_id: &'a str,
+    pub redirect_uri: &'a str,
+    pub scopes: &'a [String],
+    pub state: &'a str,
+    pub nonce: &'a str,
+    pub challenge: &'a str,
+}
+
+/// Exactly the eight parameters of the Authorization Code + PKCE request.
+pub fn authorize_url(endpoint: &str, params: &AuthorizeParams<'_>) -> String {
+    let scope = params.scopes.join(" ");
+    format!(
+        "{endpoint}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
+        encode(params.client_id),
+        encode(params.redirect_uri),
+        encode(&scope),
+        encode(params.state),
+        encode(params.nonce),
+        encode(params.challenge),
+    )
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub enum CallbackOutcome {
+    Code(String),
+    Cancelled,
+    TimedOut,
+}
+
+/// One `GET /callback`; other paths get 404 and the listener keeps waiting,
+/// as does a wrong or missing `state` (400).
+pub async fn wait_for_callback(
+    listener: TcpListener,
+    expected_state: &str,
+    timeout: Duration,
+) -> CallbackOutcome {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let Ok(Ok((mut stream, _))) = tokio::time::timeout_at(deadline, listener.accept()).await
+        else {
+            return CallbackOutcome::TimedOut;
+        };
+        let handled = tokio::time::timeout(
+            Duration::from_secs(5),
+            handle_callback(&mut stream, expected_state),
+        )
+        .await;
+        if let Ok(Some(outcome)) = handled {
+            return outcome;
+        }
+    }
+}
+
+async fn handle_callback(
+    stream: &mut tokio::net::TcpStream,
+    expected_state: &str,
+) -> Option<CallbackOutcome> {
+    let mut buffer = [0u8; 8192];
+    let mut bytes = Vec::new();
+    loop {
+        let read = stream.read(&mut buffer).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        bytes.extend_from_slice(&buffer[..read]);
+        if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+        if bytes.len() >= buffer.len() {
+            break;
+        }
+    }
+    let head = String::from_utf8_lossy(&bytes);
+    let mut parts = head.lines().next()?.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+    let path = target.split('?').next().unwrap_or("");
+    if method != "GET" || path != "/callback" {
+        write_page(stream, "404 Not Found", "Not found.").await;
+        return None;
+    }
+    let query = target.split_once('?').map_or("", |(_, query)| query);
+    let state = query_value(query, "state");
+    if state.as_deref() != Some(expected_state) {
+        write_page(stream, "400 Bad Request", "Invalid request.").await;
+        return None;
+    }
+    if query_value(query, "error").as_deref() == Some("access_denied") {
+        write_page(stream, "200 OK", CALLBACK_PAGE).await;
+        return Some(CallbackOutcome::Cancelled);
+    }
+    let Some(code) = query_value(query, "code").filter(|code| !code.is_empty()) else {
+        write_page(stream, "400 Bad Request", "Invalid request.").await;
+        return None;
+    };
+    write_page(stream, "200 OK", CALLBACK_PAGE).await;
+    Some(CallbackOutcome::Code(code))
+}
+
+async fn write_page(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+fn query_value(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == key).then(|| percent_decode(value))
+    })
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 <= bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+                continue;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The tokens the app may keep in memory. No `Debug` (AD-5).
+pub struct Tokens {
+    pub id_token: String,
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    id_token: Option<String>,
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+}
+
+pub async fn exchange_code(
+    http: &reqwest::Client,
+    endpoint: &str,
+    code: &str,
+    redirect_uri: &str,
+    client_id: &str,
+    verifier: &str,
+) -> Result<Tokens, OidcError> {
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+    ];
+    post_tokens(http, endpoint, &form).await
+}
+
+pub async fn refresh_tokens(
+    http: &reqwest::Client,
+    endpoint: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<Tokens, OidcError> {
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token),
+        ("client_id", client_id),
+    ];
+    post_tokens(http, endpoint, &form).await
+}
+
+async fn post_tokens(
+    http: &reqwest::Client,
+    endpoint: &str,
+    form: &[(&str, &str)],
+) -> Result<Tokens, OidcError> {
+    let response = http
+        .post(endpoint)
+        .form(form)
+        .send()
+        .await
+        .map_err(|_| OidcError::IssuerRejected)?;
+    if !response.status().is_success() {
+        return Err(OidcError::IssuerRejected);
+    }
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| OidcError::IssuerRejected)?;
+    if body.len() > crate::identity::MAX_BODY_BYTES {
+        return Err(OidcError::IssuerRejected);
+    }
+    let parsed: TokenResponse =
+        serde_json::from_slice(&body).map_err(|_| OidcError::IssuerRejected)?;
+    let id_token = parsed
+        .id_token
+        .filter(|token| !token.is_empty())
+        .ok_or(OidcError::IssuerRejected)?;
+    Ok(Tokens {
+        id_token,
+        access_token: parsed.access_token.filter(|token| !token.is_empty()),
+        refresh_token: parsed.refresh_token.filter(|token| !token.is_empty()),
+    })
+}
+
+/// Read the `sub` from an OIDC ID token. The signature is not verified here:
+/// the org token service is the relying party (see the PR trade-offs).
+pub fn id_token_subject(id_token: &str) -> Option<String> {
+    let mut parts = id_token.split('.');
+    parts.next()?;
+    let payload = parts.next()?;
+    let decoded = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    let subject = value.get("sub")?.as_str()?;
+    (!subject.is_empty()).then(|| subject.to_owned())
+}
 
 #[cfg(test)]
 mod tests {
