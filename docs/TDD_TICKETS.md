@@ -266,11 +266,11 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Review (2026-12-06, #44):** no blocking bugs; merged as is. Nits for UK-05: the Coverage `<dl>` has no styling (labels and values stack), the "Report saved" line renders under the anchor card instead of under the heading, a failed `write_all` leaves a partial file in Downloads (remove it before returning `SaveFailed`), and warnings are keyed by text (duplicates collide).
 
 ### DT-14 · Corporate sign-in and token rotation
-- **Files:** `src-tauri/src/identity/oidc.rs` (system browser, Authorization Code + PKCE, loopback redirect), `issuer_client.rs` (calls your org token service with `identity.public_key`), `token_file.rs` (atomic write, 0600), `src/features/corporate/SignIn.tsx`.
-- **Boundary:** OIDC tokens and Setu JWTs stay in Rust. `SignIn.tsx` only asks native code to start SSO and learns of the rotation from the forwarded `token_updated` event; `auth.set_token` and `identity.public_key` are not callable from the UI (SCREENS "Prototype RPC boundary").
-- **Tests first:** P12 (rewritten), P01 corporate entry, P11 `-32015`/`-32016` → SSO.
+- **Files:** `src-tauri/src/identity/{oidc,issuer_client,token_file,profile,rotation}.rs`, `src-tauri/src/commands/corporate.rs`, `src-tauri/src/store/workspace.rs`, `src-tauri/src/events/model.rs`, `src-tauri/src/app/mod.rs`, `src/features/corporate/{SignIn,WorkspaceSwitch,corporatePort}.tsx`, the shell/UI wiring and the e2e/CI build.
+- **Boundary:** OIDC tokens and Setu JWTs stay in Rust. `SignIn.tsx` only asks native code to start SSO and learns of the rotation from the forwarded `token_updated` event; `auth.set_token` and `identity.public_key` are not callable from the UI (SCREENS "Prototype RPC boundary"). The page-visible `token_updated` carries `subject`/`expires_at` only; `token_id` is dropped at the bridge (AD-11).
+- **Tests first:** P12 (rewritten), P01 (fresh install opens Solo; corporate entry is D01), D01 corporate entry, P11 `-32015`/`-32016` → SSO.
 - **SDK binding:** `identity.public_key`, `--identity-file` watch (2 s), `auth.set_token {token}` → `{subject, token_id?, expires_at}`, `token_updated` event, `error` event on a bad file.
-- **Out of scope here:** the org token service, which is a backend ticket.
+- **Out of scope here:** the org token service (backend ticket), corporate sign-out/revocation, and the managed Settings UI (D10).
 
 ### DT-15 · Corporate device directory
 - **Files:** `src/features/devices/CorporateDirectory.tsx`, `src/state/presenceStore.ts` (30 s poll, also on focus and `events.dropped`; a successful snapshot is fresh for under 60 s from receipt; an older, missing or failed snapshot shows **Last seen unknown**; never use `connected_at` as the clock).
