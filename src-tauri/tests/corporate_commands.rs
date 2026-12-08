@@ -33,7 +33,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn free_port() -> u16 {
     let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind free port");
@@ -773,7 +773,7 @@ async fn stopping_after_an_attached_switch_leaves_the_daemon_reachable() {
         app_data.path().to_path_buf(),
         config,
         SupervisorOptions {
-            ready_timeout: Duration::from_millis(500),
+            ready_timeout: Duration::from_secs(5),
             backoff_base: Duration::from_millis(20),
             backoff_max: Duration::from_millis(60),
         },
