@@ -188,6 +188,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_oversize_token_service_body_is_rejected_while_reading() {
+        let big: &'static str = Box::leak(
+            "x".repeat(crate::identity::MAX_BODY_BYTES + 1)
+                .into_boxed_str(),
+        );
+        let (addr, request) = one_shot("200 OK", "", big).await;
+        let http = crate::identity::http_client().expect("client");
+        let result = exchange(
+            &http,
+            &format!("http://{addr}/v1/identity"),
+            "ID",
+            None,
+            "KEY",
+        )
+        .await;
+        assert!(result.is_err());
+        let _ = request.await;
+    }
+
+    #[tokio::test]
     async fn redirects_are_not_followed() {
         let followed = TcpListener::bind("127.0.0.1:0").await.expect("bind follow");
         let followed_addr = followed.local_addr().expect("addr");
