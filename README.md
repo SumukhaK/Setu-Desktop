@@ -4,6 +4,29 @@ Browser wireframes for the Setu desktop companion on Windows, macOS, and Linux. 
 
 [Current workspace preview](docs/previews/current.png) · [Screen inventory and wireframes](docs/SCREENS.md) · [Canonical journeys and TDD acceptance tests](docs/JOURNEYS.md)
 
+## Branches and merging
+
+**Start every change from `develop` and open its pull request into `develop`.**
+
+```
+git checkout develop && git pull
+git checkout -b feature/<ticket>-<short-name>   # or bugfix/, upkeep/
+# ... commit, push, open a PR with base: develop
+```
+
+| Branch | Purpose | How changes get in |
+|---|---|---|
+| `develop` | Integration branch. All feature, bugfix and upkeep work lands here. | Pull request only |
+| `main` | Default branch and releases. Moves only by a release PR from `develop`. | Pull request only (`develop` → `main`) |
+
+GitHub rulesets (`protect-develop`, `protect-main`) enforce this on both branches. Nobody can bypass them, the owner included:
+
+- **A pull request is required.** Direct pushes are rejected. No approving review is needed, so you can merge your own PR.
+- **CI must be green before merge:** `gates-linux`, `gates-windows` and `e2e-linux`. Your branch does not have to be up to date with its base.
+- **No force-pushes and no deleting the branch.**
+
+A `Closes #N` line in a PR into `develop` does not close the issue when that PR merges. GitHub closes issues automatically only for PRs into the default branch (`main`), so close the issue by hand or list it in the release PR.
+
 ## Open the current prototype
 
 Open `index.html` in a browser and use the scenario menu to review different SDK responses. Solo starts locally. Pair using the sample code shown in the pairing screen, or choose a saved device. Review **Android system pairing**, **Cancel a pending connection**, **Corporate presence**, and **Interrupted network path** in the scenario menu. Review **This Computer's Audit Log** and **Diagnostics** separately from the session workspace.
