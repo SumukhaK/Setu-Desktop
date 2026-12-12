@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use setu_desktop::commands::devices::{
-    forget_device, list_devices, set_nickname, DeviceRow, ForgetOutcome, ListOutcome,
-    NicknameOutcome,
+    device_presence, device_presence_with_timeout, forget_device, list_devices, set_nickname,
+    DeviceRow, ForgetOutcome, ListOutcome, NicknameOutcome, PresenceOutcome, PresenceRow,
 };
 use setu_desktop::rpc::RpcClient;
 use setu_desktop::store::nicknames::NicknameStore;
@@ -265,4 +265,187 @@ async fn a_rename_never_changes_the_id_key_or_the_daemon_list() {
         set_nickname(&store, "pixel-7", ""),
         NicknameOutcome::Saved { nickname: None }
     );
+}
+
+#[tokio::test]
+async fn p08_presence_lists_granted_devices_in_daemon_order_and_drops_bridge_only_fields() {
+    let (fake, client) = connect_fake().await;
+    fake.reply_with(
+        "devices.presence",
+        json!({ "devices": [
+            {
+                "device_id": "dev-A",
+                "online": true,
+                "connected_at": "2026-12-12T05:42:11.475115573Z",
+                "transport": "tcp",
+                "sessions": 2
+            },
+            { "device_id": "dev-B", "online": false, "sessions": 0 }
+        ]}),
+    );
+    let dir = tempdir().unwrap();
+    let store = store(&dir);
+    store.set("dev-A", Some("Lab phone")).unwrap();
+
+    let outcome = timeout(TEST_TIMEOUT, device_presence(Some(client), &store))
+        .await
+        .expect("presence finishes");
+    assert_eq!(
+        outcome,
+        PresenceOutcome::Listed {
+            devices: vec![
+                PresenceRow {
+                    device_id: "dev-A".into(),
+                    online: true,
+                    sessions: 2,
+                    nickname: Some("Lab phone".into()),
+                },
+                PresenceRow {
+                    device_id: "dev-B".into(),
+                    online: false,
+                    sessions: 0,
+                    nickname: None,
+                },
+            ]
+        }
+    );
+
+    let received = fake.received();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0]["method"], "devices.presence");
+    assert!(
+        received[0].get("params").is_none(),
+        "devices.presence takes no params"
+    );
+
+    let serialized = serde_json::to_string(&outcome).expect("presence serializes");
+    assert!(!serialized.contains("transport"), "{serialized}");
+    assert!(!serialized.contains("connected_at"), "{serialized}");
+}
+
+#[tokio::test]
+async fn presence_empty_skips_invalid_ids_and_rejects_malformed_rows() {
+    let dir = tempdir().unwrap();
+    let store = store(&dir);
+
+    let (fake, client) = connect_fake().await;
+    fake.reply_with("devices.presence", json!({ "devices": [] }));
+    assert_eq!(
+        device_presence(Some(client), &store).await,
+        PresenceOutcome::Listed { devices: vec![] }
+    );
+
+    let (fake, client) = connect_fake().await;
+    fake.reply_with(
+        "devices.presence",
+        json!({ "devices": [
+            { "device_id": "", "online": true, "sessions": 0 },
+            { "device_id": "bad\u{0}id", "online": true, "sessions": 0 },
+            { "device_id": "dev-A", "online": false, "sessions": 0 }
+        ]}),
+    );
+    assert_eq!(
+        device_presence(Some(client), &store).await,
+        PresenceOutcome::Listed {
+            devices: vec![PresenceRow {
+                device_id: "dev-A".into(),
+                online: false,
+                sessions: 0,
+                nickname: None,
+            }]
+        }
+    );
+    assert_eq!(fake.received()[0]["method"], "devices.presence");
+
+    for broken in [
+        json!({ "devices": 5 }),
+        json!({}),
+        json!({ "devices": [{ "device_id": "dev-A", "online": "yes", "sessions": 0 }] }),
+        json!({ "devices": [{ "device_id": "dev-A", "online": true, "sessions": -1 }] }),
+        json!({ "devices": [{ "device_id": "dev-A", "online": true, "sessions": 4_294_967_296i64 }] }),
+    ] {
+        let (fake, client) = connect_fake().await;
+        fake.reply_with("devices.presence", broken);
+        assert_eq!(
+            device_presence(Some(client), &store).await,
+            PresenceOutcome::Failed { code: None }
+        );
+    }
+}
+
+#[tokio::test]
+async fn presence_maps_corporate_errors_without_crossing_error_text() {
+    let dir = tempdir().unwrap();
+    let store = store(&dir);
+    for (code, expected) in [
+        (-32010, PresenceOutcome::SignInNeeded),
+        (-32015, PresenceOutcome::SignInNeeded),
+        (-32016, PresenceOutcome::SignInNeeded),
+        (-32014, PresenceOutcome::Revoked),
+        (-32603, PresenceOutcome::Failed { code: Some(-32603) }),
+        (-32011, PresenceOutcome::Failed { code: Some(-32011) }),
+    ] {
+        let (fake, client) = connect_fake().await;
+        fake.reply_with_error(
+            "devices.presence",
+            json!({ "code": code, "message": "secret detail" }),
+        );
+        assert_eq!(
+            device_presence(Some(client), &store).await,
+            expected,
+            "code {code}"
+        );
+    }
+    assert_eq!(
+        device_presence(None, &store).await,
+        PresenceOutcome::NotReady
+    );
+}
+
+#[tokio::test]
+async fn presence_times_out_through_the_short_test_seam() {
+    let (fake, client) = connect_fake().await;
+    fake.reply_delayed(
+        "devices.presence",
+        json!({ "devices": [] }),
+        Duration::from_millis(200),
+    );
+    let dir = tempdir().unwrap();
+    let store = store(&dir);
+    assert_eq!(
+        device_presence_with_timeout(Some(client), &store, Duration::from_millis(20)).await,
+        PresenceOutcome::TimedOut
+    );
+}
+
+#[tokio::test]
+async fn a_nickname_change_leaves_the_presence_fields_unchanged() {
+    let (fake, client) = connect_fake().await;
+    let result = json!({ "devices": [
+        { "device_id": "dev-A", "online": true, "sessions": 3 }
+    ]});
+    fake.reply_with("devices.presence", result.clone());
+    fake.reply_with("devices.presence", result);
+    let dir = tempdir().unwrap();
+    let store = store(&dir);
+    store.set("dev-A", Some("Old")).unwrap();
+
+    let first = device_presence(Some(client.clone()), &store).await;
+    store.set("dev-A", Some("New")).unwrap();
+    let second = device_presence(Some(client), &store).await;
+
+    let PresenceOutcome::Listed { devices: before } = first else {
+        panic!("the first presence call must list");
+    };
+    let PresenceOutcome::Listed { devices: after } = second else {
+        panic!("the second presence call must list");
+    };
+    assert_eq!(before.len(), 1);
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].device_id, after[0].device_id);
+    assert_eq!(before[0].online, after[0].online);
+    assert_eq!(before[0].sessions, after[0].sessions);
+    assert_eq!(before[0].nickname.as_deref(), Some("Old"));
+    assert_eq!(after[0].nickname.as_deref(), Some("New"));
+    assert_eq!(fake.received().len(), 2);
 }
