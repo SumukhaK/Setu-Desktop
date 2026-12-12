@@ -1,119 +1,111 @@
-# Builder prompt · DT-16 · Corporate recovery and end states
+# Builder prompt · DT-17 · Packaging and daemon sidecar
 
 You are the builder for one ticket in `SumukhaK/Setu-Desktop`. Do this ticket only, open one PR, then stop.
 
 ## 0. Read first (in this order, nothing else)
 
-1. `docs/CODEBASE_MEMORY.md` (AD-1 to AD-15, especially AD-2, AD-5, AD-9 and AD-11).
-2. `docs/TDD_TICKETS.md` §5 "DT-16" (and the UK-03 note in it), §3 P10/P11/P13/P22, §2.4 J4 denials table.
-3. `docs/JOURNEYS.md` J4 (Corporate denials), J5 (Reconnect) and P10, P11, P13, P22.
-4. `docs/SCREENS.md` D06 and D07.
-5. Setu-SDK v1.1.0 `API_SPEC.md` §2.3 (error table) and §5.3 (session cap): https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
-6. The v1.1.0 source the facts below came from: `core/internal/engine/errors.go` (`deniedError`), `core/internal/engine/relay.go` (grant and revocation checks), `core/internal/daemon/daemon.go` (error table).
-7. The code you'll use or change: `src-tauri/src/commands/{session.rs,corporate.rs}`, `src-tauri/src/app/mod.rs`, `src-tauri/tests/{session_commands.rs,device_commands.rs,corporate_commands.rs,e2e_real_daemon.rs}`, `src/features/{pair,devices,session,corporate}/*`, `src/app/WorkspacePage.tsx`, `src/App.tsx`.
+1. `docs/CODEBASE_MEMORY.md` (AD-6, AD-7 and especially AD-8).
+2. `docs/TDD_TICKETS.md` §5 "DT-17".
+3. `README.md` "Build the native core" and "Real-daemon smoke test".
+4. Tauri v2 sidecar docs: https://v2.tauri.app/develop/sidecar/ (the `externalBin` naming rule) and `tauri build --help` (`--config`, `--bundles`).
+5. The code you'll use or change: `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/src/app/status.rs` (`resolve_daemon_path`), `.github/workflows/ci.yml`, `package.json`, `.gitignore`.
 
-**Facts this ticket relies on (verified by the architect on 2026-12-12 against `develop` and a live SDK v1.1.0 corporate relay + daemon):**
+**Facts this ticket relies on (verified by the architect on 2026-12-12 against `develop` @ `4c95ec4` and SDK tag `v1.1.0` @ `921adedf1b4b30f24abb8a92bcc9b7b27ff619f5`):**
 
-- Corporate `session.connect {device_id}` answers seen live: no identity token → `-32010` denied; a device the policy does not grant this user → `-32017` no_grant; a granted device that is offline → `-32011` unavailable; a granted online device → `SessionInfo`; the device revoked by the admin → `-32014`; the **user** revoked → `-32014` (same code, and `devices.presence` also answers `-32014`).
-- From the source: the relay's refusal reason maps `"revoked"` → `-32014`, any reason containing `expired` → `-32016`, `no grant` → `-32017`, any other reason containing `token` → `-32015`, anything else → `-32010`. **`-32018` blocked is never returned to a desktop in v1.1.0**: a device whose MDM disallows debugging emits a local `blocked` event and never registers, so the desktop sees it as offline (`-32011`). Map `-32018` anyway, because it is in the table.
-- `commands::session::{connect_with_code, connect_with_device}` today map only `BadCode`, `Unavailable`, `Cancelled` (code) and `NotPaired`, `Revoked`, `Unavailable`, `Cancelled` (device); every other code becomes `failed { code }`. `rpc::SetuError` already has `Denied`, `TokenInvalid`, `TokenExpired`, `NoGrant`, `Blocked`.
-- UK-03 already shows the Solo end states (`peer_closed` with reason, `session_expired`, abnormal `session_down`) in `features/session/EndedNotice.tsx`, with a manual **Reconnect** that calls `DevicesPort.connect`. A Reconnect is a fresh `session.connect`, which presents the current identity token again; nothing retries on its own.
-- DT-14 starts the corporate daemon with `--label <saved Solo label, else computer name>` inline in `app/mod.rs` (not unit-testable), and corporate hides Settings, so a corporate user cannot see or change that label today.
-- v1.1.0 exposes **no authoritative session deadline**. The token's `expires_at` (shown as "Signed in as … until …") is a credential expiry, not a session deadline.
-- The corporate admin API (`setu relay --admin 127.0.0.1:<port> --admin-token <t>`) answers `POST /v1/revoke {"device":…}` / `{"user":…}` and `POST /v1/unrevoke` with `{ok, persisted, sessions_killed}`.
+- **There are no downloadable `setu-daemon` release assets to fetch.** The SDK repo has no release workflow; CI already builds the daemon from source (`e2e-linux` job). So "fetch" in the ticket means: check out the SDK at the pinned commit and build it.
+- `setu-daemon` is pure Go (no cgo). With `CGO_ENABLED=0 GOTOOLCHAIN=go1.24.7 go build -trimpath -buildvcs=false -ldflags="-s -w" -o <out> ./cmd/setu-daemon`, run in `<sdk>/core`, the build is **byte-for-byte reproducible**: the same SHA-256 from two builds and from two separate clones. The SHA-256 for each target (from a Linux host):
+
+  | Rust target triple | GOOS/GOARCH | SHA-256 |
+  |---|---|---|
+  | `x86_64-pc-windows-msvc` | windows/amd64 | `bf1834c077ed951344efc36aa49fe5760735ef38a43a7120966683f0a068e5ab` |
+  | `x86_64-unknown-linux-gnu` | linux/amd64 | `25318fd0f1303501242aea0f1e7c12d52e9210c2d6eb3497ec0ef5d1a0d0570a` |
+  | `aarch64-unknown-linux-gnu` | linux/arm64 | `ce8a5c072a04acc62fa743af65acf9f6e663d12b01fc7fa495eb9c942261c403` |
+  | `x86_64-apple-darwin` | darwin/amd64 | `96dec912d99fc69e498d87aa573e9e99ef9cbfa94e8f922db17612c4b1ab0858` |
+  | `aarch64-apple-darwin` | darwin/arm64 | `03165aaaec980218fa999aeffcc82ebbcf63a11b6193d1055511e64c23a76133` |
+
+- **`externalBin` in `tauri.conf.json` would break every gate.** `tauri-build` runs inside plain `cargo build`/`clippy`/`test` and fails with `` resource path `binaries/setu-daemon-x86_64-unknown-linux-gnu` doesn't exist `` (AD-8). An overlay config passed only to the bundle command works: `tauri build --config src-tauri/tauri.bundle.conf.json` with `{"bundle":{"active":true,"externalBin":["binaries/setu-daemon"]}}`. Plain `cargo build` stays green without the binary.
+- With the overlay and the sidecar present, `tauri build --bundles deb` produced a `.deb` where `usr/bin/setu-daemon` sits **next to** `usr/bin/setu-desktop`, with the triple stripped. `resolve_daemon_path` already looks for `setu-daemon[.exe]` next to the executable, so **no Rust path change is needed**. Tauri places Windows sidecars next to the `.exe` and macOS sidecars in `Contents/MacOS/` next to the main binary, so this holds on every OS.
+- **Bug found in that test bundle: the three test fakes ship to users.** The `.deb` also contained `usr/bin/fake-setu-daemon`, `usr/bin/fake-adb` and `usr/bin/fake-idp`, because Tauri bundles every `[[bin]]` target. The architect verified this fix:
+  - Add `required-features = ["test-support"]` to the three fake `[[bin]]` entries.
+  - Add `[features] test-support = []`.
+  - Add a self dev-dependency so tests still build them: `setu_desktop = { path = ".", features = ["test-support"] }`.
+
+  After the fix, plain `cargo test` and `cargo clippy --all-targets` still build the fakes and pass (the tests use `CARGO_BIN_EXE_fake-*`), and the `.deb` holds only `setu-desktop` and `setu-daemon`.
 
 ## 1. Goal
 
-Give every corporate denial and end state a clear sentence and one recovery path: credential problems route to **Sign in via SSO**, grant and revocation problems tell the user to contact their administrator, the corporate session cap says it was the organization's limit, and nothing ever retries on its own. Show the user the label phones see for this computer. Solo copy stays as it is.
+`npm run bundle` builds a release installer for the host OS. The installer carries the checksummed `setu-daemon` v1.1.0 next to the app, so a fresh install starts the daemon with no `SETU_DAEMON_PATH`. No test binary ever ships. Every existing gate keeps working with no daemon binary present.
 
 Out of scope:
 
-- Corporate sign-out, a live-session revocation banner (no new event exists), auto-reconnect, a T−5 countdown, editing the label in corporate (Settings stays hidden; D10 managed Settings is not this ticket).
-- DT-17 packaging, the SDK v1.1.1 asks (`peer_user`, session `expires_at`).
+- Code signing, notarization, auto-update, store packaging, an installer UI or branding beyond the existing icons.
+- Bundling `setu` or `genadb-testidp` (only the daemon ships).
+- Changing how the daemon is resolved at runtime (`SETU_DAEMON_PATH` stays the dev override).
+- UK-07, the corporate flake.
 
 ## 2. Files (change only these)
 
 ```
-src-tauri/src/commands/session.rs          ConnectOutcome gains denied, token_invalid, token_expired, no_grant, blocked; one shared mapper
-src-tauri/src/commands/corporate.rs        corporate_config(); CorporateStatus.label
-src-tauri/src/app/mod.rs                   use corporate_config(); pass the label into status
-src-tauri/tests/session_commands.rs        code-path mapping
-src-tauri/tests/device_commands.rs         device-path mapping
-src-tauri/tests/corporate_commands.rs      corporate_config --label, status label
-src-tauri/tests/e2e_real_daemon.rs         no_grant and revoked against the real corporate relay
-src/features/pair/pairPort.ts              ConnectOutcome mirror + Solo copy for the new variants
-src/features/corporate/endStates.ts        pure: (outcome | end reason, mode) → { message, action }
-src/features/corporate/RecoveryPanel.tsx   message + optional "Sign in via SSO" button
-src/features/corporate/corporatePort.ts    CorporateStatus.label
-src/features/devices/DeviceDetail.tsx      render connect errors through RecoveryPanel
-src/features/devices/CorporateDirectory.tsx  pass onSignIn through
-src/app/DevicesPage.tsx                    pass onSignIn through
-src/features/session/EndedNotice.tsx       corporate session-cap copy; Reconnect errors through RecoveryPanel
-src/app/WorkspacePage.tsx                  pass mode/onSignIn to EndedNotice; corporate label line
-src/App.tsx                                pass signIn + mode down
-src/features/corporate/endStates.test.ts   new
-src/features/corporate/RecoveryPanel.test.tsx  new
-src/features/session/EndedNotice.test.tsx  corporate cases
-src/features/devices/DeviceDetail.test.tsx corporate denial cases
-src/App.test.tsx                           P13 no countdown, label line
+scripts/sidecar/daemon-pin.json         repo URL, tag, commit, Go toolchain, build flags, { triple: sha256 } (the §0 table)
+scripts/sidecar/sidecar.mjs             pure helpers: goTargetOf(triple), sidecarFileName(triple), sha256Hex(bytes), verifyCommit, verifyDigest
+scripts/sidecar/build-daemon.mjs        CLI: checkout/verify commit → go build → verify digest → write src-tauri/binaries/
+scripts/sidecar/sidecar.test.mjs        node:test unit + CLI tests (injected build, no Go needed)
+src-tauri/tauri.bundle.conf.json        overlay: bundle.active true + externalBin
+src-tauri/Cargo.toml                    test-support feature, required-features on the fakes, self dev-dependency
+src-tauri/src/app/status.rs             tests only: pin that the default name is exactly "setu-daemon" + EXE_SUFFIX (the sidecar name with the triple stripped)
+package.json                            scripts: "sidecar", "bundle", "test:scripts"
+.gitignore                              src-tauri/binaries/
+.github/workflows/ci.yml                test:scripts in both gates jobs; sidecar digest check on Windows; deb bundle check in e2e-linux
+README.md                               new "Build an installer" section
 ```
-
-Don't touch anything else: no `docs/`, no CI, no Tauri capabilities, no `tauri.conf.json`, no dependency. Say in the PR if any other file is unavoidable.
 
 ## 3. Decisions (fixed by the architect; do not reinterpret)
 
-### 3.1 Native connect outcomes
+1. **Integrity is checked twice, and both checks are hard failures.**
+   - The SDK checkout's `git rev-parse HEAD` must equal the pinned full commit. The tag alone is not trusted.
+   - The built file's SHA-256 must equal the pin for its triple.
 
-- Add to `ConnectOutcome` (serde tag `outcome`, snake_case): `denied` (`-32010`), `token_invalid` (`-32015`), `token_expired` (`-32016`), `no_grant` (`-32017`), `blocked` (`-32018`). Keep every existing variant and its meaning.
-- Replace the two `match` tails with one `fn connect_error(error: SetuError) -> ConnectOutcome` used by both `connect_with_code` and `connect_with_device` (it also covers `BadCode`, `NotPaired`, `Revoked`, `Unavailable`, `Cancelled`). Map by `SetuError` variant (AD-2), never by message text. Unknown codes stay `failed { code }`. No error text crosses.
-- Solo cannot produce the new codes in practice; mapping them in the shared function is still correct and is simpler than two mappers.
+   On any mismatch:
+   - delete the output file if it was written, and any temporary file;
+   - print one line naming the expected and actual value;
+   - exit non-zero.
 
-### 3.2 Corporate label (P22 desktop half)
+   Never "update the pin" from the script, and never offer a flag to skip a check.
+2. **Build, don't download.** `build-daemon.mjs` clones `https://github.com/SumukhaK/Setu` at tag `v1.1.0` (`git clone --depth 1 --branch v1.1.0`) into `src-tauri/target/setu-sdk/` (ignored, reused when its HEAD already matches). It runs the exact §0 build command with `GOTOOLCHAIN` from the pin, and with `GOOS`/`GOARCH` from the triple. `--sdk-dir <path>` uses an existing checkout instead, which is still commit-checked.
+3. **The target triple** comes from `--target <triple>` if given. Otherwise it is the `host:` line of `rustc -vV`. A triple that is not in the pin fails with a message listing the supported triples.
+4. **Output** is `src-tauri/binaries/setu-daemon-<triple>` plus `.exe` for `*-windows-*`. Write to a temporary name in the same folder, verify, then rename. On Unix, `chmod 0o755`.
+5. **Node only, no new dependencies.** Use `node:child_process` (`execFile`, no shell, argument arrays), `node:crypto`, `node:fs`, `node:test`, `node:assert`. The CLI module exports `main({ pinPath, sdkDir, triple, outDir, build, git })` so tests inject `build` and `git`. The file is runnable through an `import.meta.url` entry check.
+6. **package.json scripts:**
+   - `"sidecar": "node scripts/sidecar/build-daemon.mjs"`
+   - `"bundle": "npm run sidecar && tauri build --config src-tauri/tauri.bundle.conf.json"` (extra args pass through, e.g. `npm run bundle -- --bundles deb`)
+   - `"test:scripts": "node --test \"scripts/**/*.test.mjs\""` (a bare `scripts/` directory argument does not run the files on Node 22)
+7. **`tauri.conf.json` is not changed.** It keeps `bundle.active: false` and no `externalBin`. Only the overlay turns bundling on.
+8. **The fakes never ship.** Use the exact Cargo change from §0. Do not move or rename the fake sources, and do not change any test that uses them.
+9. **CI** stays three jobs, because the rulesets require exactly `gates-linux`, `gates-windows`, `e2e-linux`:
+   - **Both gates jobs:** add `npm run test:scripts` after `npm test`.
+   - **`gates-windows`:** add `actions/setup-go@v5` with `go-version: "1.24.7"` (`cache: false`), then `npm run sidecar`. This proves the pinned digest on a Windows host and the clone + commit check. No bundle here; it is too slow.
+   - **`e2e-linux`:** after the smoke test:
+     - run `npm run bundle -- --bundles deb`;
+     - assert with `dpkg -c` that the `.deb` contains `usr/bin/setu-daemon` and `usr/bin/setu-desktop`, and no `fake-` entry;
+     - fail the step otherwise.
 
-- Move the inline corporate `DaemonConfig` construction from `app/mod.rs` into `pub fn corporate_config(daemon_path: PathBuf, profile: &CorporateProfile, saved_label: Option<String>, computer_name: Option<String>, identity_file: PathBuf) -> DaemonConfig` in `commands/corporate.rs`. Same fields as today: profile relay + pin, `label = saved_label.or(computer_name)`, `proxy: None`, `adb_path: None`, `CorporateFlags { identity_file, policy_file }`. `app/mod.rs` calls it; behaviour is unchanged.
-- Add `label: Option<String>` to `CorporateStatus` (the label the corporate daemon was started with; `None` in Solo). It is not a secret. Mirror it in `corporatePort.ts`.
-- Workspace page, corporate only, under the signed-in line: **Phones see this computer as “<label>” (unverified).** Omit the line when `label` is `null`. Do not add an edit control.
-
-### 3.3 Recovery copy and actions
-
-`endStates.ts` exports `recoveryOf(outcome: ConnectOutcome, mode: WorkspaceMode): { message: string; action: "sign_in" | null } | null` (`null` for `connected`/`cancelled`). Corporate copy:
-
-| Outcome | Message | Action |
-| --- | --- | --- |
-| `denied` | Sign in with your organization to connect. | `sign_in` |
-| `token_invalid` | Your corporate token is invalid. Sign in via SSO to recover. | `sign_in` |
-| `token_expired` | Your corporate session expired. Sign in via SSO to resume. | `sign_in` |
-| `no_grant` | Your organization doesn't grant you this device. Contact your administrator. | none |
-| `revoked` | Access was revoked by your organization. Contact your administrator. | none |
-| `blocked` | This device's management policy disallows debugging. | none |
-| `unavailable` | The phone is offline or can't be reached. | none |
-
-Every other outcome uses today's `connectMessage` text with no action. In Solo, `recoveryOf` returns today's `connectMessage` text for every outcome (add plain Solo sentences for the five new variants in `pairPort.ts`'s `outcomeMessage`; they are not expected in Solo) and never an action.
-
-- `RecoveryPanel({ recovery, onSignIn })` renders the message in a `role="alert"` `.notice` and, when `action === "sign_in"` and `onSignIn` is given, a **Sign in via SSO** button that calls `onSignIn()` once per click. It never retries the connect; after signing in the user presses Connect or Reconnect again.
-- `DeviceDetail` renders connect failures through `RecoveryPanel` (it gets `mode` and an optional `onSignIn`); Solo output must be byte-for-byte the same text as today.
-- `EndedNotice` gets `mode` and an optional `onSignIn`. In corporate, `session_expired` reads **Your organization's session time limit was reached.** (Solo keeps "The session time limit was reached."). `peer_closed` and abnormal copy are unchanged in both modes. A failed **Reconnect** shows its outcome through `RecoveryPanel` (so a `token_expired` Reconnect offers SSO). Still one click, no auto-retry, and the notice still hides once the device is live again.
-- `App.tsx` passes its existing `signIn` callback and `mode` down. `onSignIn` is `undefined` in Solo.
-
-### 3.4 P13 (no countdown)
-
-- No component renders a countdown, a "minutes left" warning, or schedules a timer from `signed_in.expires_at`. Add a test proving that a corporate status whose `expires_at` is 2 minutes away shows only the existing "Signed in as … until …" line and no warning, before and after advancing fake timers by 5 minutes.
-
-### 3.5 Boundaries
-
-- AD-1: `commands/` never imports Tauri. AD-2: map by code/variant. AD-5/AD-11: no daemon message text, token or `token_id` crosses the bridge. AD-9: only `platform/tauri.ts` imports `@tauri-apps/api` (no change expected there).
+     Reuse the job's existing Go setup.
+10. **If the Windows-host digest differs from the pin** (for example, the Go toolchain embeds something host-specific), do not change the pin or the check. Stop and report the two digests in the PR.
 
 ## 4. TDD: write these tests first, see them fail, then implement
 
-- **`tests/session_commands.rs`** (FakeDaemon, code path): `-32010` → `denied`, `-32015` → `token_invalid`, `-32016` → `token_expired`, `-32017` → `no_grant`, `-32018` → `blocked`; existing `bad_code`/`unavailable`/`cancelled` cases still pass; an unknown `-32099` → `failed { code: -32099 }`; serialized JSON never contains the daemon `message`.
-- **`tests/device_commands.rs`** (device path): the same five plus `-32014` → `revoked` and `-32012` → `not_paired`.
-- **`tests/corporate_commands.rs`**: `corporate_config` puts `--label <saved>` in `to_args()` when a label is saved, the computer name otherwise, and no `--label` when both are `None`; relay/pin/identity/policy flags unchanged; `CorporateStatus` serializes `label`.
-- **`tests/e2e_real_daemon.rs`** (extend the DT-15 corporate presence setup, or a new test with the same skip rule): start the relay with `--admin 127.0.0.1:<free port> --admin-token <random>`; with `genadb-testidp init … --grant alice:dev-A --grant bob:` (so no one is granted `dev-B`), signed in as `alice`: `connect_with_device("dev-B")` → `no_grant`; with `dev-A` offline → `unavailable`; bring `dev-A` online → `connected` (then `session.stop`); `POST /v1/revoke {"device":"dev-A"}` → `connect_with_device("dev-A")` → `revoked`. Build the admin bearer header from parts; do not commit a literal credential-looking URL.
-- **`src/features/corporate/endStates.test.ts`**: every row of the §3.3 table in corporate; Solo returns today's text and never an action for all outcomes; `connected`/`cancelled` → `null`.
-- **`src/features/corporate/RecoveryPanel.test.tsx`**: SSO button only for `sign_in` with a handler; one call per click; no button in Solo.
-- **`src/features/devices/DeviceDetail.test.tsx`**: corporate `token_expired` shows the SSO button and calling it does not call `connect` again; corporate `no_grant` shows the admin copy and no button; the existing Solo assertions still pass unchanged.
-- **`src/features/session/EndedNotice.test.tsx`**: corporate `session_expired` copy; Solo copy unchanged; a corporate Reconnect that returns `token_expired` shows the SSO button; no automatic second `reconnect` call (fake timers, advance 60 s).
-- **`src/App.test.tsx`**: P13 as in §3.4; corporate label line present with a label and absent without; Solo shows no label line.
+- **`scripts/sidecar/sidecar.test.mjs`:**
+  - `goTargetOf` for all five triples, and an unknown triple throws listing the supported ones.
+  - `sidecarFileName("x86_64-pc-windows-msvc")` → `setu-daemon-x86_64-pc-windows-msvc.exe`; the Linux and macOS names have no extension.
+  - `sha256Hex` of `"abc"` is the known vector `ba7816bf…15ad`.
+  - `verifyCommit` and `verifyDigest` accept a match and throw on a mismatch; the message holds both values.
+  - **CLI with injected fakes** (temp dirs):
+    - The fake git reports a different HEAD → `main` rejects, `build` is never called, and no file is in `outDir`.
+    - The fake build writes bytes whose digest differs from a temp pin → `main` rejects, and neither the output nor the temp file is left.
+    - Matching bytes and pin → exactly `setu-daemon-<triple>[.exe]` exists, with mode `0o755` on Unix.
+  - `daemon-pin.json` has a 40-hex commit, tag `v1.1.0`, and five 64-hex digests.
+- **`src-tauri/src/app/status.rs`** (unit): the fallback file name is exactly `"setu-daemon"` + `EXE_SUFFIX`. The existing test covers the directory; this one pins the base name the sidecar relies on.
+- **Cargo:** no new Rust test. Evidence that the existing suite still builds the fakes is `cargo test` green with no `binaries/` folder present.
 
 ## 5. Gates (all must pass before you push)
 
@@ -121,10 +113,10 @@ From the repo root:
 
 ```
 npm ci
-npm run typecheck && npm run lint && npm run format:check && npm test && npm run build
+npm run typecheck && npm run lint && npm run format:check && npm test && npm run test:scripts && npm run build
 ```
 
-From `src-tauri/`:
+From `src-tauri/`, **with no `src-tauri/binaries/` folder**:
 
 ```
 cargo fmt --check
@@ -132,34 +124,47 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-If you have the SDK binaries, also run (otherwise CI `e2e-linux` is the evidence):
+Then, on your Windows machine with Go 1.24.7 available (or let `GOTOOLCHAIN` fetch it):
 
 ```
-$env:SETU_E2E_BIN_DIR="<dir with setu, setu-daemon, genadb-testidp>"
-cargo test --test e2e_real_daemon -- --nocapture
+npm run sidecar
+npm run bundle
 ```
 
-All three CI jobs (`gates-linux`, `gates-windows`, `e2e-linux`) must be green on the PR head. `tests/corporate_commands.rs` has a known intermittent failure in `stopping_after_an_attached_switch_leaves_the_daemon_reachable` and the sign-in tests (tracked as UK-07); if one of those fails on a run, re-run once and say so in the PR, but never weaken or skip them.
+Report:
+- the SHA-256 the script printed;
+- the installer paths from `src-tauri/target/release/bundle/`;
+- that the installed app folder contains `setu-daemon.exe` next to `setu-desktop.exe` and no `fake-*.exe`.
 
-Don't use any of these: `#[allow(...)]`, `unwrap()` outside tests, `eslint-disable`, `@ts-ignore` / `@ts-expect-error`, `any`, non-null `!`, inline styles. If a gate fails for a reason you can't fix in code, stop and report the exact error.
+All three CI jobs must be green on the PR head. `tests/corporate_commands.rs` has a known intermittent failure (UK-07). If it fails, re-run once and say so in the PR, but never weaken or skip it.
 
-**Manual check** (optional; name the OS or say why skipped): against the e2e-style corporate relay, connect to an ungranted id and a revoked device from Devices and screenshot both messages; let a token expire and screenshot the SSO button on Connect.
+Don't use any of these: `#[allow(...)]`, `unwrap()` outside tests, `eslint-disable`, `@ts-ignore` / `@ts-expect-error`, `any`, a shell string in `exec`, or a new npm dependency. If a gate fails for a reason you can't fix in code, stop and report the exact error.
+
+**Manual check** (required; name the OS, or say why it was skipped):
+1. Install the NSIS or MSI build on Windows.
+2. Start it with no `SETU_DAEMON_PATH` and a Solo relay set in Settings.
+3. Screenshot the status strip reaching Ready. That proves the bundled daemon was found and started.
 
 ## 6. Karpathy pillars (enforced at review)
 
-1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: one shared connect mapper for both paths, why `-32018` is mapped though v1.1.0 never sends it, that recovery never retries on its own, and that the label is shown read-only.
-2. **Simplicity first.** One pure mapping module, one small component, no new state library or context. Keep new files under ~150 lines.
-3. **Surgical changes.** Touch only §2. Branch from latest **`develop`** as `feature/DT-16-corporate-recovery`, with atomic commits:
-   - `test(desktop): …` red (Rust, e2e, UI)
+1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`. Cover:
+   - why the daemon is built and not downloaded;
+   - why both the commit and the digest are pinned;
+   - why an overlay config is used instead of `externalBin` in `tauri.conf.json`;
+   - how the fakes are kept out of the bundle.
+2. **Simplicity first.** One pure helper module, one CLI, one overlay file. Keep each script under ~150 lines. No bundler config beyond the overlay.
+3. **Surgical changes.** Touch only §2. Branch from the latest **`develop`** as `feature/DT-17-daemon-sidecar`, with atomic commits:
+   - `test(desktop): …` red
    - `feat(desktop): …` green
-4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, green gate output and CI links into the PR. List every existing test you had to change and why.
+   - `ci: …` the workflow change
+4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, the green gate output and the CI links into the PR.
 
 ## 7. PR and hard stop
 
-Open one PR **against `develop`** titled `feat(desktop): DT-16 corporate recovery and end states`, with this body:
+Open one PR **against `develop`** titled `feat(desktop): DT-17 packaging and daemon sidecar`, with this body:
 
 ```
-Ticket: DT-16 (docs/TDD_TICKETS.md §5) · JOURNEYS P10 (desktop half), P11, P13, P22 (desktop half) · SCREENS D06, D07
+Ticket: DT-17 (docs/TDD_TICKETS.md §5) · AD-8
 
 ## Assumptions & Trade-offs
 - …
@@ -168,10 +173,10 @@ Ticket: DT-16 (docs/TDD_TICKETS.md §5) · JOURNEYS P10 (desktop half), P11, P13
 - one line per file
 
 ## Test evidence
-- red, green, CI links, counts, manual check (OS, screenshots) or why it was skipped, changed existing tests
+- red, green, CI links, Windows sidecar digest, installer paths, installed folder listing, manual check (OS, screenshot) or why it was skipped
 
 ## Out of scope (left for later tickets)
-- corporate sign-out, live-session revocation banner, editing the corporate label (D10), DT-17 packaging
+- signing/notarization, auto-update, bundling setu or genadb-testidp, UK-07
 ```
 
-Then stop immediately. Don't start DT-17, don't edit `docs/`, and don't merge.
+Then stop immediately. Don't start UK-07, don't edit `docs/`, and don't merge.
