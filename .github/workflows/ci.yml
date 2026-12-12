@@ -36,6 +36,7 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+      - run: npm run test:scripts
       - run: npm run build
       - run: cargo fmt --check
         working-directory: src-tauri
@@ -62,11 +63,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.7"
+          cache: false
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+      - run: npm run test:scripts
+      - name: Drop a cached SDK checkout
+        shell: pwsh
+        run: |
+          if (Test-Path src-tauri/target/setu-sdk) {
+            Remove-Item -Recurse -Force src-tauri/target/setu-sdk
+          }
+      - run: npm run sidecar
       - run: npm run build
       - run: cargo fmt --check
         working-directory: src-tauri
@@ -88,6 +101,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: npm ci
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -111,3 +125,21 @@ jobs:
         env:
           SETU_E2E_BIN_DIR: ${{ runner.temp }}/setu-bin
         run: cargo test --test e2e_real_daemon -- --nocapture
+      - name: Drop a cached SDK checkout
+        run: |
+          if [ -d src-tauri/target/setu-sdk ]; then
+            rm -rf src-tauri/target/setu-sdk
+          fi
+      - name: Build the installer
+        run: npm run bundle -- --bundles deb
+      - name: Check the .deb contents
+        run: |
+          set -e
+          deb="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
+          dpkg -c "$deb" > /tmp/deb-listing.txt
+          grep -q 'usr/bin/setu-daemon' /tmp/deb-listing.txt
+          grep -q 'usr/bin/setu-desktop' /tmp/deb-listing.txt
+          if grep -q 'fake-' /tmp/deb-listing.txt; then
+            echo "a fake binary shipped in the .deb" >&2
+            exit 1
+          fi
