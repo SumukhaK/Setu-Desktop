@@ -915,6 +915,10 @@ describe("App audit log (DT-13)", () => {
 });
 
 describe("App corporate workspace (DT-14)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const solo: CorporateStatus = {
     configured: false,
     mode: "solo",
@@ -924,6 +928,7 @@ describe("App corporate workspace (DT-14)", () => {
     signed_in: null,
     needs_sign_in: false,
     problem: null,
+    label: null,
   };
   const signedOut: CorporateStatus = {
     configured: true,
@@ -934,6 +939,7 @@ describe("App corporate workspace (DT-14)", () => {
     signed_in: null,
     needs_sign_in: false,
     problem: null,
+    label: null,
   };
   const signedIn: CorporateStatus = {
     ...signedOut,
@@ -1184,6 +1190,73 @@ describe("App corporate workspace (DT-14)", () => {
       await screen.findByText("End your live sessions before switching workspaces."),
     ).toBeInTheDocument();
     expect(switchMock).toHaveBeenCalledWith("solo");
+  });
+
+  it("shows the corporate label read-only and omits it without one", () => {
+    const labeled: CorporateStatus = { ...signedIn, label: "Design Studio" };
+    const { port } = fakeCorporate(labeled);
+    const { unmount } = render(
+      <App port={daemonPort} hubPort={hubPort} corporate={port} initialCorporate={labeled} />,
+    );
+    expect(
+      screen.getByText("Phones see this computer as “Design Studio” (unverified)."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /label/i })).toBeNull();
+    unmount();
+
+    const { port: unlabeled } = fakeCorporate(signedOut);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={unlabeled}
+        initialCorporate={signedOut}
+      />,
+    );
+    expect(screen.queryByText(/Phones see this computer as/)).toBeNull();
+  });
+
+  it("Solo never shows the corporate label line", () => {
+    const { port } = fakeCorporate(solo);
+    render(<App port={daemonPort} hubPort={hubPort} corporate={port} initialCorporate={solo} />);
+    expect(screen.queryByText(/Phones see this computer as/)).toBeNull();
+  });
+
+  it("P13: shows the credential expiry but never a session countdown or warning", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    const soon: CorporateStatus = {
+      ...signedOut,
+      signed_in: {
+        subject: "alice",
+        expires_at: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+      },
+    };
+    const corporate = fakeCorporate(soon);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={soon}
+      />,
+    );
+    await act(async () => {
+      await corporate.statusReady;
+      await corporate.tokenReady;
+    });
+
+    expect(screen.getByText(/Signed in as alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/minutes? left/i)).toBeNull();
+    expect(screen.queryByText(/time limit/i)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(5 * 60 * 1000);
+    });
+    expect(screen.getByText(/Signed in as alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/minutes? left/i)).toBeNull();
+    expect(screen.queryByText(/time limit/i)).toBeNull();
   });
 
   it("never renders a token, OIDC token or auth URL", () => {

@@ -30,11 +30,15 @@ function renderNotice({
   canReconnect = true,
   reconnect = noReconnect,
   onDismiss = vi.fn(),
+  mode,
+  onSignIn,
 }: {
   session?: EndedSession;
   canReconnect?: boolean;
   reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
   onDismiss?: (sessionId: string) => void;
+  mode?: "solo" | "corporate";
+  onSignIn?: () => void;
 } = {}) {
   render(
     <EndedNotice
@@ -42,6 +46,8 @@ function renderNotice({
       canReconnect={canReconnect}
       reconnect={reconnect}
       onDismiss={onDismiss}
+      mode={mode}
+      onSignIn={onSignIn}
     />,
   );
   return { reconnect, onDismiss };
@@ -92,6 +98,72 @@ describe("EndedNotice", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "The connection to the phone ended unexpectedly.",
     );
+  });
+
+  it("uses the organization's session-cap copy in corporate only", () => {
+    const { rerender } = render(
+      <EndedNotice
+        ended={ended({ reason: "session_expired" })}
+        canReconnect={false}
+        reconnect={noReconnect}
+        onDismiss={vi.fn()}
+        mode="corporate"
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Your organization's session time limit was reached.",
+    );
+
+    rerender(
+      <EndedNotice
+        ended={ended({ reason: "session_expired" })}
+        canReconnect={false}
+        reconnect={noReconnect}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The session time limit was reached.");
+  });
+
+  it("routes a corporate Reconnect failure through RecoveryPanel once", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    try {
+      const reconnect = vi.fn((): Promise<ConnectOutcome> =>
+        Promise.resolve({ outcome: "token_expired" }),
+      );
+      const onSignIn = vi.fn();
+      render(
+        <EndedNotice
+          ended={ended({ reason: "session_expired" })}
+          canReconnect
+          reconnect={reconnect}
+          onDismiss={vi.fn()}
+          mode="corporate"
+          onSignIn={onSignIn}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(
+        screen.getByText("Your corporate session expired. Sign in via SSO to resume."),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Sign in via SSO" }));
+      expect(onSignIn).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(reconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("appends the peer reason only when one is present", () => {

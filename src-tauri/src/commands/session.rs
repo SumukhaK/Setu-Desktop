@@ -51,10 +51,33 @@ pub enum ConnectOutcome {
     Unavailable,
     NotPaired,
     Revoked,
+    Denied,
+    TokenInvalid,
+    TokenExpired,
+    NoGrant,
+    Blocked,
     Cancelled,
     Failed {
         code: Option<i64>,
     },
+}
+
+/// One mapper for both connect paths (AD-2): the typed error variant decides,
+/// never the daemon message. Unknown codes stay raw for diagnosis.
+fn connect_error(error: SetuError) -> ConnectOutcome {
+    match error {
+        SetuError::BadCode => ConnectOutcome::BadCode,
+        SetuError::Unavailable => ConnectOutcome::Unavailable,
+        SetuError::NotPaired => ConnectOutcome::NotPaired,
+        SetuError::Revoked => ConnectOutcome::Revoked,
+        SetuError::Denied { code: -32010, .. } => ConnectOutcome::Denied,
+        SetuError::TokenInvalid => ConnectOutcome::TokenInvalid,
+        SetuError::TokenExpired => ConnectOutcome::TokenExpired,
+        SetuError::NoGrant => ConnectOutcome::NoGrant,
+        SetuError::Blocked => ConnectOutcome::Blocked,
+        SetuError::Cancelled => ConnectOutcome::Cancelled,
+        other => ConnectOutcome::Failed { code: other.code() },
+    }
 }
 
 #[derive(Default)]
@@ -135,10 +158,7 @@ pub async fn connect_with_code(
             },
             Err(_) => ConnectOutcome::Failed { code: None },
         },
-        Err(SetuError::BadCode) => ConnectOutcome::BadCode,
-        Err(SetuError::Unavailable) => ConnectOutcome::Unavailable,
-        Err(SetuError::Cancelled) => ConnectOutcome::Cancelled,
-        Err(error) => ConnectOutcome::Failed { code: error.code() },
+        Err(error) => connect_error(error),
     }
 }
 
@@ -176,11 +196,7 @@ pub async fn connect_with_device(
             },
             Err(_) => ConnectOutcome::Failed { code: None },
         },
-        Err(SetuError::NotPaired) => ConnectOutcome::NotPaired,
-        Err(SetuError::Revoked) => ConnectOutcome::Revoked,
-        Err(SetuError::Unavailable) => ConnectOutcome::Unavailable,
-        Err(SetuError::Cancelled) => ConnectOutcome::Cancelled,
-        Err(error) => ConnectOutcome::Failed { code: error.code() },
+        Err(error) => connect_error(error),
     }
 }
 

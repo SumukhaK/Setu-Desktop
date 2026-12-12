@@ -36,12 +36,14 @@ export function CorporateDirectory({
   clock,
   epoch,
   liveDeviceIds,
+  onSignIn,
 }: {
   presencePort: PresencePort;
   devicesPort: DevicesPort;
   clock: Clock;
   epoch: number;
   liveDeviceIds: readonly string[];
+  onSignIn?: () => void;
 }) {
   const presence = usePresence(presencePort, clock, epoch, true);
   const [selected, setSelected] = useState<string | null>(null);
@@ -83,6 +85,8 @@ export function CorporateDirectory({
                   port={devicesPort}
                   onChanged={presence.refresh}
                   canForget={false}
+                  mode="corporate"
+                  onSignIn={onSignIn}
                 />
               )}
             </div>

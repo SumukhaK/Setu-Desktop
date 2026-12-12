@@ -79,17 +79,23 @@ async fn malformed_and_not_ready_never_call_the_daemon() {
 }
 
 #[tokio::test]
-async fn typed_errors_map_to_outcomes() {
+async fn typed_errors_map_to_outcomes_without_daemon_text() {
     let cases = [
+        (-32010, ConnectOutcome::Denied),
         (-32013, ConnectOutcome::BadCode),
         (-32011, ConnectOutcome::Unavailable),
+        (-32015, ConnectOutcome::TokenInvalid),
+        (-32016, ConnectOutcome::TokenExpired),
+        (-32017, ConnectOutcome::NoGrant),
+        (-32018, ConnectOutcome::Blocked),
         (-32020, ConnectOutcome::Failed { code: Some(-32020) }),
+        (-32099, ConnectOutcome::Failed { code: Some(-32099) }),
     ];
     for (code, expected) in cases {
         let (fake, client) = connect_fake().await;
         fake.reply_with_error(
             "session.connect",
-            json!({ "code": code, "message": "denied" }),
+            json!({ "code": code, "message": "secret daemon detail" }),
         );
         let pending = PendingConnect::default();
         let outcome = timeout(
@@ -99,6 +105,12 @@ async fn typed_errors_map_to_outcomes() {
         .await
         .expect("connect finishes");
         assert_eq!(outcome, expected, "code {code}");
+        assert!(
+            !serde_json::to_string(&outcome)
+                .expect("outcome serializes")
+                .contains("secret daemon detail"),
+            "daemon text crossed the bridge for code {code}"
+        );
     }
 }
 
@@ -253,30 +265,6 @@ async fn device_connect_sends_exact_params_and_returns_connected() {
         received[0]["params"],
         json!({ "device_id": "pixel-7", "timeout_ms": 60000 })
     );
-}
-
-#[tokio::test]
-async fn device_connect_maps_typed_errors() {
-    let cases = [
-        (-32011, ConnectOutcome::Unavailable),
-        (-32012, ConnectOutcome::NotPaired),
-        (-32014, ConnectOutcome::Revoked),
-    ];
-    for (code, expected) in cases {
-        let (fake, client) = connect_fake().await;
-        fake.reply_with_error(
-            "session.connect",
-            json!({ "code": code, "message": "denied" }),
-        );
-        let pending = PendingConnect::default();
-        let outcome = timeout(
-            TEST_TIMEOUT,
-            connect_with_device(Some(client), "pixel-7", &pending),
-        )
-        .await
-        .expect("connect finishes");
-        assert_eq!(outcome, expected, "code {code}");
-    }
 }
 
 #[tokio::test]
