@@ -174,7 +174,7 @@ export function WorkspacePage({
       ))}
       {corporate && (
         <p className="muted">
-          Device access is managed by your organization. The directory arrives in DT-15.
+          Device access is managed by your organization. Open Devices to connect.
         </p>
       )}
       {pairPort !== undefined && !corporate && (

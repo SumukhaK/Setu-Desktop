@@ -10,6 +10,7 @@ import type {
   ListOutcome,
   NicknameOutcome,
 } from "./features/devices/devicesPort";
+import type { PresenceOutcome, PresencePort } from "./features/devices/presencePort";
 import type { AdbPort } from "./features/adb/adbStatus";
 import type { DoctorOutcome, DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { AuditOutcome, AuditPort } from "./features/audit/auditPort";
@@ -67,6 +68,14 @@ function fakeDevicesPort(): DevicesPort {
     ),
     cancelConnect: vi.fn(() => Promise.resolve(true)),
   };
+}
+
+function fakePresencePort() {
+  const presence = vi.fn((): Promise<PresenceOutcome> =>
+    Promise.resolve({ outcome: "listed", devices: [] }),
+  );
+  const port: PresencePort = { presence };
+  return { port, presence };
 }
 
 function fakeHub() {
@@ -995,8 +1004,9 @@ describe("App corporate workspace (DT-14)", () => {
     expect(screen.getByText("This computer · Solo · Local-first")).toBeInTheDocument();
   });
 
-  it("shows the sign-in card in corporate and hides Settings, Devices and pairing", () => {
+  it("shows the sign-in card and opens the corporate directory from the rail", async () => {
     const { port } = fakeCorporate(signedOut);
+    const presence = fakePresencePort();
     render(
       <App
         port={daemonPort}
@@ -1004,6 +1014,7 @@ describe("App corporate workspace (DT-14)", () => {
         corporate={port}
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
+        presencePort={presence.port}
         settingsPort={{ get: vi.fn(), apply: vi.fn() }}
         diagnosticsPort={{ run: vi.fn() }}
         auditPort={{ status: vi.fn(), export: vi.fn() }}
@@ -1014,16 +1025,37 @@ describe("App corporate workspace (DT-14)", () => {
       screen.getByRole("heading", { name: "Sign in with your organization" }),
     ).toBeInTheDocument();
     expect(screen.getByText("This computer · Northstar QA · Corporate policy")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
     expect(
-      screen.getByText(
-        "Device access is managed by your organization. The directory arrives in DT-15.",
-      ),
+      screen.getByText("Device access is managed by your organization. Open Devices to connect."),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
     expect(screen.getByRole("button", { name: "Audit log" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Devices" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Organization devices" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Your organization hasn't granted you any devices."),
+    ).toBeInTheDocument();
+    expect(presence.presence).toHaveBeenCalled();
+  });
+
+  it("keeps Devices hidden in corporate without a presence port", () => {
+    const { port } = fakeCorporate(signedOut);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={signedOut}
+        devicesPort={fakeDevicesPort()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
   });
 
   it("shows the signed-in subject and expiry, and updates on token_updated", async () => {

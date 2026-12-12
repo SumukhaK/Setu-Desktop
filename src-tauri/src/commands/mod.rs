@@ -14,8 +14,8 @@ pub use audit::{
     ExportInput, ExportOutcome, Integrity, ReportFormat, SessionRow,
 };
 pub use devices::{
-    forget_device, list_devices, set_nickname, DeviceRow, ForgetOutcome, ListOutcome,
-    NicknameOutcome,
+    device_presence, forget_device, list_devices, set_nickname, DeviceRow, ForgetOutcome,
+    ListOutcome, NicknameOutcome, PresenceOutcome, PresenceRow,
 };
 pub use diagnostics::{run_doctor, DoctorCheck, DoctorOutcome};
 pub use pair_adb::{pair_adb, PairAdbOutcome};

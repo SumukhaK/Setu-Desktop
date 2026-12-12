@@ -11,11 +11,13 @@ export function DeviceDetail({
   connected,
   port,
   onChanged,
+  canForget = true,
 }: {
-  device: DeviceRow;
+  device: Pick<DeviceRow, "device_id" | "nickname">;
   connected: boolean;
   port: DevicesPort;
   onChanged: () => void;
+  canForget?: boolean;
 }) {
   const [nickname, setNickname] = useState(device.nickname ?? "");
   const [nicknameError, setNicknameError] = useState<string | null>(null);
@@ -135,7 +137,7 @@ export function DeviceDetail({
         </p>
       )}
 
-      {!confirming && (
+      {canForget && !confirming && (
         <button
           type="button"
           className="button quiet danger"
@@ -146,7 +148,7 @@ export function DeviceDetail({
           Forget device
         </button>
       )}
-      {confirming && (
+      {canForget && confirming && (
         <>
           <p>{FORGET_COPY}</p>
           <button
