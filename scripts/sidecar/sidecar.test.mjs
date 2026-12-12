@@ -5,13 +5,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-import {
-  goTargetOf,
-  sha256Hex,
-  sidecarFileName,
-  verifyCommit,
-  verifyDigest,
-} from "./sidecar.mjs";
+import { goTargetOf, sha256Hex, sidecarFileName, verifyCommit, verifyDigest } from "./sidecar.mjs";
 import { main } from "./build-daemon.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -66,18 +60,9 @@ test("goTargetOf throws for an unknown triple and lists the supported ones", () 
 });
 
 test("sidecarFileName appends .exe only for windows triples", () => {
-  assert.equal(
-    sidecarFileName("x86_64-pc-windows-msvc"),
-    "setu-daemon-x86_64-pc-windows-msvc.exe",
-  );
-  assert.equal(
-    sidecarFileName("x86_64-unknown-linux-gnu"),
-    "setu-daemon-x86_64-unknown-linux-gnu",
-  );
-  assert.equal(
-    sidecarFileName("x86_64-apple-darwin"),
-    "setu-daemon-x86_64-apple-darwin",
-  );
+  assert.equal(sidecarFileName("x86_64-pc-windows-msvc"), "setu-daemon-x86_64-pc-windows-msvc.exe");
+  assert.equal(sidecarFileName("x86_64-unknown-linux-gnu"), "setu-daemon-x86_64-unknown-linux-gnu");
+  assert.equal(sidecarFileName("x86_64-apple-darwin"), "setu-daemon-x86_64-apple-darwin");
 });
 
 test("sha256Hex hashes bytes", () => {
@@ -138,7 +123,10 @@ test("main rejects when the checkout HEAD differs from the pin, without building
   );
   assert.equal(buildCalled, false);
   const files = await readdir(work);
-  assert.deepEqual(files.filter((name) => name.startsWith("setu-daemon")), []);
+  assert.deepEqual(
+    files.filter((name) => name.startsWith("setu-daemon")),
+    [],
+  );
 });
 
 test("main rejects on a digest mismatch and leaves no file in outDir", async () => {
@@ -167,10 +155,7 @@ test("main rejects on a digest mismatch and leaves no file in outDir", async () 
     }),
     (error) => {
       assert.ok(error instanceof Error);
-      assert.ok(
-        error.message.includes("b".repeat(64)),
-        error.message,
-      );
+      assert.ok(error.message.includes("b".repeat(64)), error.message);
       assert.ok(
         error.message.includes(sha256Hex(Buffer.from("not-the-pinned-daemon"))),
         error.message,

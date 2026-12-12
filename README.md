@@ -59,6 +59,16 @@ cd src-tauri && SETU_E2E_BIN_DIR="$HOME/setu-bin" cargo test --test e2e_real_dae
 
 The test starts a loopback relay and phone agent, pairs by code, echoes a 24-byte ADB header through the tunnel, restarts the relay after a four-second outage, and checks stop, nickname, connect-by-id and forget. The same run is part of CI in `.github/workflows/ci.yml`.
 
+## Build an installer
+
+`npm run bundle` builds the checksummed `setu-daemon` v1.1.0 from the pinned SDK tag (reusing the checkout in `src-tauri/target/setu-sdk/`) into `src-tauri/binaries/`, then bundles the desktop app with the sidecar enabled through `src-tauri/tauri.bundle.conf.json`.
+
+```sh
+npm run bundle
+```
+
+Extra arguments pass through, e.g. `npm run bundle -- --bundles deb`. The installer is written to `src-tauri/target/release/bundle/`. No test binary ever ships: the fake bins are gated behind the `test-support` feature.
+
 Work is tracked ticket by ticket in [docs/TDD_TICKETS.md](docs/TDD_TICKETS.md). Builders start from [docs/prompts/CURRENT_TASK.md](docs/prompts/CURRENT_TASK.md).
 
 <details>
