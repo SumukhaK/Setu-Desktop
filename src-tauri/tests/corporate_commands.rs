@@ -6,7 +6,7 @@ mod support;
 
 use std::net::{SocketAddr, TcpListener as StdTcpListener, TcpStream as StdTcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,11 +35,19 @@ use tokio::net::TcpListener;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A redirect port for `sign_in`, which binds it itself. Taken from a range
+/// below every OS ephemeral range (Linux 32768+, Windows 49152+), so the
+/// `127.0.0.1:0` binds of parallel tests can never grab it between this probe
+/// and the bind; each call gets a distinct port.
 fn free_port() -> u16 {
-    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind free port");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    port
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let base = 20_000 + (std::process::id() % 1_000) as u16 * 10;
+    loop {
+        let port = base + NEXT.fetch_add(1, Ordering::Relaxed) % 2_000;
+        if StdTcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn pin() -> String {
