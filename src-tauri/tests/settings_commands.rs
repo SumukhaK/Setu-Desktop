@@ -16,7 +16,9 @@ use tokio::time::timeout;
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-struct FakeEnv(#[allow(dead_code)] MutexGuard<'static, ()>);
+struct FakeEnv {
+    _lock: MutexGuard<'static, ()>,
+}
 
 impl Drop for FakeEnv {
     fn drop(&mut self) {
@@ -27,7 +29,9 @@ impl Drop for FakeEnv {
 }
 
 fn lock_env() -> FakeEnv {
-    FakeEnv(ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner))
+    FakeEnv {
+        _lock: ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner),
+    }
 }
 
 fn fake_daemon_path() -> PathBuf {
