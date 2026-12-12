@@ -142,6 +142,53 @@ describe("DeviceDetail", () => {
     }
   });
 
+  it("corporate token_expired offers SSO and never reconnects on its own", async () => {
+    const connect = vi.fn((): Promise<ConnectOutcome> =>
+      Promise.resolve({ outcome: "token_expired" }),
+    );
+    const onSignIn = vi.fn();
+    render(
+      <DeviceDetail
+        device={device}
+        connected={false}
+        port={fakePort({ connect })}
+        onChanged={changed}
+        mode="corporate"
+        onSignIn={onSignIn}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your corporate session expired. Sign in via SSO to resume.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign in via SSO" }));
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("corporate no_grant points to the administrator without SSO", async () => {
+    const port = fakePort({
+      connect: () => Promise.resolve<ConnectOutcome>({ outcome: "no_grant" }),
+    });
+    render(
+      <DeviceDetail
+        device={device}
+        connected={false}
+        port={port}
+        onChanged={changed}
+        mode="corporate"
+        onSignIn={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your organization doesn't grant you this device. Contact your administrator.",
+    );
+    expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
+  });
+
   it("shows Connected instead of Connect for a live session", async () => {
     const onChanged = vi.fn();
     render(<DeviceDetail device={device} connected port={fakePort()} onChanged={onChanged} />);

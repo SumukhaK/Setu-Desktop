@@ -5,7 +5,7 @@
 mod support;
 
 use std::net::{SocketAddr, TcpListener as StdTcpListener, TcpStream as StdTcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,9 +13,10 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::{json, Value};
 use setu_desktop::commands::corporate::{
-    apply_sign_in_outcome, ensure_settings_allowed, sign_in, status, validate_identity,
-    workspace_switch, Browser, BrowserUnavailable, CorporateStatus, IdentityState, Problem,
-    SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome, MANAGED_SETTINGS,
+    apply_sign_in_outcome, corporate_config, ensure_settings_allowed, sign_in, status,
+    validate_identity, workspace_switch, Browser, BrowserUnavailable, CorporateStatus,
+    IdentityState, Problem, SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome,
+    MANAGED_SETTINGS,
 };
 use setu_desktop::commands::session::connect_with_device;
 use setu_desktop::commands::PendingConnect;
@@ -846,6 +847,7 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         None,
         false,
         None,
+        None,
     );
     assert!(configured.configured);
     assert_eq!(configured.mode, WorkspaceMode::Corporate);
@@ -855,8 +857,17 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         Some("relay.northstar.example:7000")
     );
     assert!(configured.starting);
+    assert_eq!(configured.label, None);
 
-    let missing = status(None, WorkspaceMode::Corporate, false, None, false, None);
+    let missing = status(
+        None,
+        WorkspaceMode::Corporate,
+        false,
+        None,
+        false,
+        None,
+        None,
+    );
     assert_eq!(missing.mode, WorkspaceMode::Solo);
     assert!(!missing.configured);
     assert_eq!(missing.problem, Some(Problem::Profile));
@@ -868,11 +879,117 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         None,
         false,
         None,
+        Some("Lab Mac".into()),
     );
     assert_eq!(solo.mode, WorkspaceMode::Solo);
     assert!(solo.configured);
     assert_eq!(solo.problem, None);
+    assert_eq!(solo.label, None, "Solo never reports a corporate label");
     let _: CorporateStatus = solo;
+}
+
+#[test]
+fn the_status_serializes_the_corporate_label_and_hides_it_in_solo() {
+    let profile = config_profile();
+    let corporate = status(
+        Some(&profile),
+        WorkspaceMode::Corporate,
+        true,
+        None,
+        false,
+        None,
+        Some("Lab Mac".into()),
+    );
+    assert_eq!(corporate.label.as_deref(), Some("Lab Mac"));
+    let json = serde_json::to_value(&corporate).expect("status serializes");
+    assert_eq!(json["label"], "Lab Mac");
+
+    let solo = status(
+        Some(&profile),
+        WorkspaceMode::Solo,
+        false,
+        None,
+        false,
+        None,
+        Some("Lab Mac".into()),
+    );
+    let json = serde_json::to_value(&solo).expect("status serializes");
+    assert_eq!(json["label"], serde_json::Value::Null);
+}
+
+#[test]
+fn corporate_config_uses_the_saved_label_then_the_computer_name() {
+    let profile = config_profile();
+    let identity = PathBuf::from("corporate").join("identity.jwt");
+    let config = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        Some("Lab Mac".into()),
+        Some("HOST-NAME".into()),
+        identity.clone(),
+    );
+    assert_eq!(config.relay, profile.relay);
+    assert_eq!(config.label.as_deref(), Some("Lab Mac"));
+    assert_eq!(
+        config.relay_pin.as_deref(),
+        Some(profile.relay_pin.as_str())
+    );
+    assert!(config.proxy.is_none());
+    assert!(config.adb_path.is_none());
+    let corporate = config.corporate.as_ref().expect("corporate flags");
+    assert_eq!(corporate.identity_file, identity);
+    assert_eq!(corporate.policy_file, profile.policy_file);
+
+    let args = config.to_args(Path::new("state"));
+    let label_at = args
+        .iter()
+        .position(|arg| arg == "--label")
+        .expect("--label");
+    assert_eq!(args[label_at + 1].to_string_lossy(), "Lab Mac");
+    for flag in [
+        "--relay",
+        "--relay-pin",
+        "--mode",
+        "--identity-file",
+        "--policy",
+    ] {
+        assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+    }
+
+    let fallback = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        None,
+        Some("HOST-NAME".into()),
+        identity.clone(),
+    );
+    assert_eq!(fallback.label.as_deref(), Some("HOST-NAME"));
+
+    let bare = corporate_config(PathBuf::from("setu-daemon"), &profile, None, None, identity);
+    assert_eq!(bare.label, None);
+    assert!(
+        !bare
+            .to_args(Path::new("state"))
+            .iter()
+            .any(|arg| arg == "--label"),
+        "no --label when both sources are absent"
+    );
+}
+
+fn config_profile() -> CorporateProfile {
+    CorporateProfile {
+        org: "Northstar QA".into(),
+        org_slug: "northstar-qa".into(),
+        relay: "wss://relay.northstar.example:7000".into(),
+        relay_pin: pin(),
+        policy_file: PathBuf::from("policy.json"),
+        authorization_endpoint: "https://idp.northstar.example/authorize".into(),
+        token_endpoint: "https://idp.northstar.example/token".into(),
+        client_id: "setu-desktop".into(),
+        scopes: vec!["openid".into(), "profile".into()],
+        redirect_port: 45871,
+        token_service_url: "https://idp.northstar.example/token-service".into(),
+    }
 }
 
 #[test]

@@ -7,6 +7,8 @@ use setu_desktop::commands::devices::{
     device_presence, device_presence_with_timeout, forget_device, list_devices, set_nickname,
     DeviceRow, ForgetOutcome, ListOutcome, NicknameOutcome, PresenceOutcome, PresenceRow,
 };
+use setu_desktop::commands::session::connect_with_device;
+use setu_desktop::commands::{ConnectOutcome, PendingConnect};
 use setu_desktop::rpc::RpcClient;
 use setu_desktop::store::nicknames::NicknameStore;
 use tempfile::tempdir;
@@ -28,6 +30,42 @@ async fn connect_fake() -> (FakeDaemon, RpcClient) {
 
 fn store(dir: &tempfile::TempDir) -> NicknameStore {
     NicknameStore::new(&dir.path().join("setu").join("solo"))
+}
+
+#[tokio::test]
+async fn device_connect_maps_every_typed_error_without_daemon_text() {
+    let cases = [
+        (-32010, ConnectOutcome::Denied),
+        (-32011, ConnectOutcome::Unavailable),
+        (-32012, ConnectOutcome::NotPaired),
+        (-32014, ConnectOutcome::Revoked),
+        (-32015, ConnectOutcome::TokenInvalid),
+        (-32016, ConnectOutcome::TokenExpired),
+        (-32017, ConnectOutcome::NoGrant),
+        (-32018, ConnectOutcome::Blocked),
+        (-32099, ConnectOutcome::Failed { code: Some(-32099) }),
+    ];
+    for (code, expected) in cases {
+        let (fake, client) = connect_fake().await;
+        fake.reply_with_error(
+            "session.connect",
+            json!({ "code": code, "message": "secret daemon detail" }),
+        );
+        let pending = PendingConnect::default();
+        let outcome = timeout(
+            TEST_TIMEOUT,
+            connect_with_device(Some(client), "pixel-7", &pending),
+        )
+        .await
+        .expect("connect finishes");
+        assert_eq!(outcome, expected, "code {code}");
+        assert!(
+            !serde_json::to_string(&outcome)
+                .expect("outcome serializes")
+                .contains("secret daemon detail"),
+            "daemon text crossed the bridge for code {code}"
+        );
+    }
 }
 
 #[tokio::test]

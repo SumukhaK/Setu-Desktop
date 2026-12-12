@@ -863,19 +863,37 @@ async fn run_corporate(bin_dir: PathBuf) {
 // ---------------------------------------------------------------------------
 
 fn start_corporate_relay(bin_dir: &Path, port: u16, state: &Path, policy: &Path) -> ChildGuard {
-    let args = [
-        "relay",
-        "--mode",
-        "corporate",
-        "--policy",
-        policy.to_str().expect("utf-8 policy path"),
-        "--listen",
-        &format!("127.0.0.1:{port}"),
-        "--state",
-        state.to_str().expect("utf-8 relay state path"),
+    start_corporate_relay_with_admin(bin_dir, port, state, policy, None)
+}
+
+fn start_corporate_relay_with_admin(
+    bin_dir: &Path,
+    port: u16,
+    state: &Path,
+    policy: &Path,
+    admin: Option<(u16, &str)>,
+) -> ChildGuard {
+    let mut args = vec![
+        "relay".to_owned(),
+        "--mode".to_owned(),
+        "corporate".to_owned(),
+        "--policy".to_owned(),
+        policy.to_string_lossy().into_owned(),
+        "--listen".to_owned(),
+        format!("127.0.0.1:{port}"),
+        "--state".to_owned(),
+        state.to_string_lossy().into_owned(),
     ];
+    if let Some((admin_port, admin_token)) = admin {
+        args.extend([
+            "--admin".to_owned(),
+            format!("127.0.0.1:{admin_port}"),
+            "--admin-token".to_owned(),
+            admin_token.to_owned(),
+        ]);
+    }
     let child = Command::new(sdk_bin(bin_dir, "setu"))
-        .args(args)
+        .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
@@ -977,6 +995,247 @@ async fn real_daemon_corporate_presence() {
     timeout(Duration::from_secs(150), run_presence(bin_dir))
         .await
         .expect("the corporate presence e2e finishes in time");
+}
+
+async fn admin_revoke(admin_port: u16, admin_token: &str, device: &str) -> String {
+    let authorization = format!("Authorization: Bearer {admin_token}");
+    let body = serde_json::json!({ "device": device }).to_string();
+    timeout(STEP, async {
+        loop {
+            if let Ok(mut stream) = AsyncTcpStream::connect(("127.0.0.1", admin_port)).await {
+                let request = format!(
+                    "POST /v1/revoke HTTP/1.1\r\nHost: 127.0.0.1\r\n{authorization}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                if stream.write_all(request.as_bytes()).await.is_ok() {
+                    let mut response = String::new();
+                    if stream.read_to_string(&mut response).await.is_ok()
+                        && response.starts_with("HTTP/1.1 200")
+                    {
+                        return response;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the relay admin API answers in 15 s")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn real_daemon_corporate_recovery() {
+    let Ok(bin_dir) = std::env::var("SETU_E2E_BIN_DIR") else {
+        println!("SETU_E2E_BIN_DIR not set; skipping real-daemon corporate recovery test");
+        return;
+    };
+    let bin_dir = PathBuf::from(bin_dir);
+    if !sdk_bin(&bin_dir, "genadb-testidp").exists() {
+        println!("genadb-testidp not built; skipping real-daemon corporate recovery test");
+        return;
+    }
+    timeout(Duration::from_secs(150), run_recovery(bin_dir))
+        .await
+        .expect("the corporate recovery e2e finishes in time");
+}
+
+async fn run_recovery(bin_dir: PathBuf) {
+    let tmp = TempDir::new().expect("recovery temp workspace");
+    let idp_dir = tmp.path().join("idp");
+    let relay_state = tmp.path().join("relay-state");
+    let state = tmp.path().join("corp-state");
+    let device_state = tmp.path().join("dev-a");
+    for dir in [&idp_dir, &relay_state, &state, &device_state] {
+        std::fs::create_dir_all(dir).expect("recovery state dir");
+    }
+
+    testidp(
+        &bin_dir,
+        &[
+            "init",
+            "--dir",
+            idp_dir.to_str().expect("utf-8 idp path"),
+            "--relay-id",
+            "e2e-relay",
+            "--grant",
+            "alice:dev-A",
+            "--grant",
+            "bob:",
+        ],
+    );
+    let policy = idp_dir.join("policy.json");
+    let relay_port = free_port();
+    let admin_port = free_port();
+    let admin_token = format!("e2e-admin-{}-{admin_port}", std::process::id());
+    let relay = start_corporate_relay_with_admin(
+        &bin_dir,
+        relay_port,
+        &relay_state,
+        &policy,
+        Some((admin_port, &admin_token)),
+    );
+    wait_for_relay(relay_port).await;
+
+    let identity = state.join("identity.jwt");
+    std::fs::write(&identity, "").expect("empty identity file");
+    let mut child = Command::new(sdk_bin(&bin_dir, "setu-daemon"))
+        .args([
+            "--listen",
+            "127.0.0.1:0",
+            "--state",
+            state.to_str().expect("utf-8 state path"),
+            "--mode",
+            "corporate",
+            "--identity-file",
+            identity.to_str().expect("utf-8 identity path"),
+            "--policy",
+            policy.to_str().expect("utf-8 policy path"),
+            "--relay",
+            &format!("127.0.0.1:{relay_port}"),
+            "--label",
+            "recovery-e2e",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start corporate setu-daemon");
+    let stdout = child.stdout.take().expect("daemon stdout");
+    let guard = ChildGuard(child);
+    let line = tokio::task::spawn_blocking(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read daemon_ready");
+        line
+    })
+    .await
+    .expect("ready line task");
+    let ready = parse_ready(line.trim()).expect("daemon_ready parses");
+    let (control, _notifications) = timeout(STEP, connect_authenticated(ready.listen, &state))
+        .await
+        .expect("corporate recovery connect finishes")
+        .expect("corporate recovery connect succeeds");
+
+    let key = timeout(STEP, control.call("identity.public_key", None))
+        .await
+        .expect("identity.public_key finishes")
+        .expect("identity.public_key succeeds")["public_key"]
+        .as_str()
+        .expect("public key")
+        .to_owned();
+    let token = issue_token(&bin_dir, &idp_dir, &key, "600");
+    let info = timeout(
+        STEP,
+        control.call(
+            "auth.set_token",
+            Some(serde_json::json!({ "token": token })),
+        ),
+    )
+    .await
+    .expect("auth.set_token finishes")
+    .expect("auth.set_token succeeds");
+    assert_eq!(info["subject"], "alice");
+
+    let pending = PendingConnect::default();
+    let outcome = timeout(
+        STEP,
+        connect_with_device(Some(control.clone()), "dev-B", &pending),
+    )
+    .await
+    .expect("dev-B connect finishes");
+    assert_eq!(
+        outcome,
+        ConnectOutcome::NoGrant,
+        "an ungranted device is no_grant"
+    );
+
+    let pending = PendingConnect::default();
+    let outcome = timeout(
+        STEP,
+        connect_with_device(Some(control.clone()), "dev-A", &pending),
+    )
+    .await
+    .expect("offline dev-A connect finishes");
+    assert_eq!(
+        outcome,
+        ConnectOutcome::Unavailable,
+        "a granted offline device is unavailable"
+    );
+
+    let device_key = keygen(&bin_dir, &device_state);
+    let enroll = issue_device_token(&bin_dir, &idp_dir, "dev-A", &device_key);
+    let device = Command::new(sdk_bin(&bin_dir, "setu"))
+        .args([
+            "device",
+            "--mode",
+            "corporate",
+            "--relay",
+            &format!("127.0.0.1:{relay_port}"),
+            "--enroll",
+            &enroll,
+            "--policy",
+            policy.to_str().expect("utf-8 policy path"),
+            "--state",
+            device_state.to_str().expect("utf-8 device state path"),
+            "--adbd",
+            "127.0.0.1:9",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start corporate device agent");
+    let device = ChildGuard(device);
+
+    let store = NicknameStore::new(&state);
+    poll_presence(&control, &store, |devices| {
+        devices
+            .iter()
+            .any(|device| device.device_id == "dev-A" && device.online)
+    })
+    .await;
+
+    let pending = PendingConnect::default();
+    let outcome = timeout(
+        STEP,
+        connect_with_device(Some(control.clone()), "dev-A", &pending),
+    )
+    .await
+    .expect("online dev-A connect finishes");
+    assert!(matches!(outcome, ConnectOutcome::Connected { .. }));
+
+    let session_id = match &outcome {
+        ConnectOutcome::Connected { session_id, .. } => session_id.clone(),
+        other => panic!("expected connected, got {other:?}"),
+    };
+    assert_eq!(
+        timeout(STEP, stop_session(Some(control.clone()), &session_id))
+            .await
+            .expect("session.stop finishes"),
+        StopOutcome::Stopped
+    );
+
+    let response = admin_revoke(admin_port, &admin_token, "dev-A").await;
+    let (_, body) = response
+        .split_once("\r\n\r\n")
+        .expect("admin response has a body");
+    let revoked: serde_json::Value = serde_json::from_str(body).expect("admin JSON");
+    assert_eq!(revoked["ok"], true, "{revoked}");
+
+    let pending = PendingConnect::default();
+    let outcome = timeout(
+        STEP,
+        connect_with_device(Some(control.clone()), "dev-A", &pending),
+    )
+    .await
+    .expect("revoked dev-A connect finishes");
+    assert_eq!(
+        outcome,
+        ConnectOutcome::Revoked,
+        "a revoked device is revoked"
+    );
+
+    drop(device);
+    drop(guard);
+    drop(relay);
 }
 
 async fn run_presence(bin_dir: PathBuf) {
