@@ -6,11 +6,11 @@ Last updated: 2026-12-09 · main @ `fdb389e` (DT-14 merged + review fixes) · SD
 
 ## Pipeline
 
-- Architect/reviewer: Claude. Builders: one ticket per PR from `docs/TDD_TICKETS.md`, branch from latest `main`.
+- Architect/reviewer: Claude. Builders: one ticket per PR from `docs/TDD_TICKETS.md`, branch from latest `develop` and open the PR into `develop`. `main` moves only by a release PR from `develop`; see README "Branches and merging".
 - Active builder prompt: `docs/prompts/CURRENT_TASK.md`. Review fixes: `docs/REVIEW_FIX_PROMPT.md` (exists only while a PR needs changes).
 - Acceptance tests: `docs/JOURNEYS.md` P01–P22 (canonical for both repos). Screens: `docs/SCREENS.md` D01–D10.
 - SDK contract: https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md (§2 daemon JSON-RPC, §2.3 error table, §1.5 events). Daemon source: `core/internal/daemon/cmd.go` (flags, ready line, token file).
-- CI (`.github/workflows/ci.yml`, UK-01): gates-linux, gates-windows (MSVC, LF checkout) and e2e-linux (builds `setu` + `setu-daemon` from SDK tag v1.1.0, runs `tests/e2e_real_daemon.rs` with `SETU_E2E_BIN_DIR`). All three must be green before merge.
+- CI (`.github/workflows/ci.yml`, UK-01): gates-linux, gates-windows (MSVC, LF checkout) and e2e-linux (builds `setu` + `setu-daemon` from SDK tag v1.1.0, runs `tests/e2e_real_daemon.rs` with `SETU_E2E_BIN_DIR`). All three must be green before merge; the `protect-develop` and `protect-main` rulesets enforce this.
 
 ## Stack (fixed in TDD_TICKETS.md §4)
 
