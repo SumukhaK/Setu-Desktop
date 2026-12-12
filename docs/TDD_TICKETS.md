@@ -32,9 +32,9 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-14 · Corporate sign-in and token rotation · Done in [#50](https://github.com/SumukhaK/Setu-Desktop/pull/50) (review fixes [#51](https://github.com/SumukhaK/Setu-Desktop/pull/51))
 - [x] UK-06 · Upkeep pass: dead code and duplicate writers · Done in [#56](https://github.com/SumukhaK/Setu-Desktop/pull/56)
 - [x] DT-15 · Corporate device directory · Done in [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58)
-- [ ] DT-16 · Corporate recovery and end states · Prompt issued 2026-12-12 (`docs/prompts/CURRENT_TASK.md`)
-- [ ] UK-07 · Flaky corporate tests and DT-15 nits
-- [ ] DT-17 · Packaging and daemon sidecar
+- [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
+- [ ] DT-17 · Packaging and daemon sidecar · Prompt issued 2026-12-12 (`docs/prompts/CURRENT_TASK.md`)
+- [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 
 ---
 
@@ -283,13 +283,15 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **SDK binding:** `devices.presence` → `{devices:[{device_id, online, connected_at?, transport?, sessions}]}`; `session.connect {device_id}`.
 
 ### DT-16 · Corporate recovery and end states
-- **Prompt issued 2026-12-12.** Verified live against a v1.1.0 corporate relay: `session.connect {device_id}` with no token → `-32010`, an ungranted device → `-32017`, a granted offline device → `-32011`, a revoked device or user → `-32014`. From source, `-32016` comes from a relay reason containing `expired` and `-32015` from other token reasons; `-32018` is never sent to a desktop in v1.1.0 (the device emits a local `blocked` event and stays offline). The prompt adds the five connect outcomes, an SSO action for credential problems, the corporate session-cap copy, P13 (no countdown) and a read-only corporate label line (P22 desktop half).
+- **Done:** [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60), no review round. CI green; reviewer re-ran the UI gates, Rust gates and the real-daemon e2e (5/5, including `real_daemon_corporate_recovery`: no_grant, unavailable, connected, then revoked through the relay admin API) locally.
+- **Prompt (2026-12-12).** Verified live against a v1.1.0 corporate relay: `session.connect {device_id}` with no token → `-32010`, an ungranted device → `-32017`, a granted offline device → `-32011`, a revoked device or user → `-32014`. From source, `-32016` comes from a relay reason containing `expired` and `-32015` from other token reasons; `-32018` is never sent to a desktop in v1.1.0 (the device emits a local `blocked` event and stays offline). The prompt adds the five connect outcomes, an SSO action for credential problems, the corporate session-cap copy, P13 (no countdown) and a read-only corporate label line (P22 desktop half).
 - **Note (2026-11-22 audit):** UK-03 ships the Solo half of the end states (`peer_closed`, `session_expired`, abnormal `session_down`, manual **Reconnect**). DT-16 extends that notice with the corporate codes and SSO routing; it does not rebuild it.
 - **Files:** `src/features/corporate/RecoveryPanel.tsx`, `endStates.ts`.
 - **Tests first:** P11 (extended), P13 (no T−5 warning without an authoritative session deadline, which v1.1.0 does not provide; a credential `expires_at` never triggers it), P10 desktop half (`-32026` / `peer_closed` → "ended on the phone" with `peer_reason` when present, no retry), P22 desktop label setting (the phone shows it under **Connected as (unverified)**).
 - **SDK binding:** `-32014`, `-32015`, `-32016`, `-32017`, `-32018`, `-32025`, `-32026`; `session_expired` and `peer_closed` events.
 
 ### DT-17 · Packaging and daemon sidecar
+- **Prompt issued 2026-12-12.** Verified: v1.1.0 has no daemon release assets, so the sidecar is built from the pinned SDK commit (`921aded…`); the pure-Go build (`CGO_ENABLED=0 GOTOOLCHAIN=go1.24.7 -trimpath -buildvcs=false -ldflags="-s -w"`) is byte-reproducible, so each triple's SHA-256 is pinned. `externalBin` in `tauri.conf.json` would break plain `cargo` gates, so an overlay config is passed only to `tauri build`. A test `.deb` put `setu-daemon` next to `setu-desktop` (no runtime path change needed) but also shipped the three `fake-*` test binaries; `required-features = ["test-support"]` plus a self dev-dependency keeps them out while `cargo test` still builds them.
 - **Files:** `src-tauri/tauri.conf.json` (`bundle.externalBin: ["binaries/setu-daemon"]`), a fetch script that downloads and checksums the `setu-daemon` v1.1.0 release binary per target triple into `src-tauri/binaries/` (not committed), daemon path resolution switched to the sidecar location.
 - **Tests first:** checksum mismatch fails the fetch; the bundled app resolves the sidecar path on each OS (CI matrix or documented manual check).
 - **SDK binding:** none (release assets of `SumukhaK/Setu` v1.1.0).
@@ -377,9 +379,10 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 - **Done:** [#56](https://github.com/SumukhaK/Setu-Desktop/pull/56), no behaviour change. Scanned the UI with knip (repo and `--production`), port-method and CSS-selector usage, and the Rust crate by demoting every `pub` to `pub(crate)` with `app::run` as the only entry. Changes: `store::write_json_atomic` replaces four temp+sync+rename copies; `TokenInfo.token_id` (parsed, never read) and `CorporateProfile::identity_file` (never called) removed; re-exports no caller used dropped; test env guards use a named `_lock` field instead of `#[allow(dead_code)]`.
 - **Test fix:** `tests/corporate_commands.rs` `free_port()` released its `:0` port before `sign_in` bound it, so a parallel test could take it (failed gates-windows once). It now hands out distinct ports below every OS ephemeral range.
 
-### UK-07 · Flaky corporate tests and DT-15 nits
+### UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 - **Found in the DT-15 review (2026-12-12), present on `develop` before DT-15:** `tests/corporate_commands.rs` `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 local runs and only when run in parallel. Instrumented: the FakeDaemon receives the attach `auth`, then the attached connection ends at once, the supervisor restarts (attach then sees a closed one-connection FakeDaemon) and the watch never shows `Ready { attached: true }`. Root-cause the early connection end (FakeDaemon or supervisor) before changing the test. Also seen once on gates-windows: a sign-in test returned something other than `invalid_token`, likely the `free_port()` release-then-bind race (a UK-06 attempt to fix it with a fixed port range did not lower the rate and stays in place).
 - **DT-15 nits:** `DevicesPage` computes the corporate condition twice; the `presenceStore` "four fields" test cannot fail; `device_presence_with_timeout` is public only for tests.
+- **DT-16 nits:** a failed Reconnect renders its `RecoveryPanel` as a second `role="alert"` beside the ended notice instead of inside it; Solo `outcomeMessage` gained copy for the corporate-only outcomes (unreachable in Solo, harmless); `CorporateStatus.label` is set only at startup, so a label saved in Settings shows after the restart that applies it.
 
 ## 6. Setu-mobile tickets (in order)
 
