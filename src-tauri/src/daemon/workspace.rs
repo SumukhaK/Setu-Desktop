@@ -63,16 +63,9 @@ pub fn read_attach_record(state_dir: &Path) -> Option<AttachRecord> {
     serde_json::from_str(&text).ok()
 }
 
-/// Write the attach record atomically: temp file in the same dir, then rename
-/// (`MoveFileEx(MOVEFILE_REPLACE_EXISTING)` on Windows, `rename` on Unix).
+/// Write the attach record atomically (temp file in the same dir, then rename).
 pub fn write_attach_record(state_dir: &Path, record: &AttachRecord) -> std::io::Result<()> {
-    let temp_path = state_dir.join("desktop-daemon.json.tmp");
-    let mut file = std::fs::File::create(&temp_path)?;
-    serde_json::to_writer_pretty(&mut file, record).map_err(std::io::Error::other)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temp_path, attach_record_path(state_dir))?;
-    Ok(())
+    crate::store::write_json_atomic(&attach_record_path(state_dir), record)
 }
 
 /// Remove the attach record, ignoring a missing file.

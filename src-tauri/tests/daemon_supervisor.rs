@@ -21,7 +21,9 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 // parallel tests never see each other's values; the guard clears the vars.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-struct FakeEnv(#[allow(dead_code)] MutexGuard<'static, ()>);
+struct FakeEnv {
+    _lock: MutexGuard<'static, ()>,
+}
 
 impl Drop for FakeEnv {
     fn drop(&mut self) {
@@ -32,7 +34,9 @@ impl Drop for FakeEnv {
 }
 
 fn lock_fake_env() -> FakeEnv {
-    FakeEnv(ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner))
+    FakeEnv {
+        _lock: ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner),
+    }
 }
 
 fn set_env(key: &str, value: &std::ffi::OsStr) {

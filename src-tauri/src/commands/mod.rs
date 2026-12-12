@@ -18,7 +18,7 @@ pub use devices::{
     NicknameOutcome,
 };
 pub use diagnostics::{run_doctor, DoctorCheck, DoctorOutcome};
-pub use pair_adb::{pair_adb, AdbPairCode, PairAdbOutcome};
+pub use pair_adb::{pair_adb, PairAdbOutcome};
 pub use quit::{end_all_sessions, QuitLatch, QuitOutcome};
-pub use session::{cancel_pending, connect_with_code, ConnectOutcome, PairingCode, PendingConnect};
+pub use session::{cancel_pending, connect_with_code, ConnectOutcome, PendingConnect};
 pub use settings::{apply_settings, build_config, settings_view, SettingsInput, SettingsView};
