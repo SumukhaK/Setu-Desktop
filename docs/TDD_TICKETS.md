@@ -34,6 +34,8 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-15 · Corporate device directory · Done in [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58)
 - [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
 - [ ] DT-17 · Packaging and daemon sidecar · Prompt issued 2026-12-12 (`docs/prompts/CURRENT_TASK.md`)
+- [ ] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55))
+- [ ] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53))
 - [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 
 ---
@@ -383,6 +385,58 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 - **Found in the DT-15 review (2026-12-12), present on `develop` before DT-15:** `tests/corporate_commands.rs` `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 local runs and only when run in parallel. Instrumented: the FakeDaemon receives the attach `auth`, then the attached connection ends at once, the supervisor restarts (attach then sees a closed one-connection FakeDaemon) and the watch never shows `Ready { attached: true }`. Root-cause the early connection end (FakeDaemon or supervisor) before changing the test. Also seen once on gates-windows: a sign-in test returned something other than `invalid_token`, likely the `free_port()` release-then-bind race (a UK-06 attempt to fix it with a fixed port range did not lower the rate and stays in place).
 - **DT-15 nits:** `DevicesPage` computes the corporate condition twice; the `presenceStore` "four fields" test cannot fail; `device_presence_with_timeout` is public only for tests.
 - **DT-16 nits:** a failed Reconnect renders its `RecoveryPanel` as a second `role="alert"` beside the ended notice instead of inside it; Solo `outcomeMessage` gained copy for the corporate-only outcomes (unreachable in Solo, harmless); `CorporateStatus.label` is set only at startup, so a label saved in Settings shows after the restart that applies it.
+
+## 5b. Bugfix tickets (from GitHub issues)
+
+Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. Each PR closes its issue (`Fixes #N` in the body).
+
+### BF-01 · Lost banner stays after ADB reattaches
+- **Issue:** [#55](https://github.com/SumukhaK/Setu-Desktop/issues/55). Steps: POCO F1, Android 10, local relay. Stop hosting on the phone for a few minutes, then start it again. The desktop session stays live, Local ADB shows attached and `adb shell` works through the tunnel, but the session card still says "The phone is unreachable. ADB will need to reattach when it's back."
+- **Root cause (traced in code; the builder confirms it with the test below before the fix):**
+  - An outage longer than the 90 s rejoin window ends tunnel T1 with `path_lost` and closes that adb connection (API_SPEC §1.5).
+  - The reattach (`adb connect` to the same session address) opens a **new tunnel** T2.
+  - The SDK sends path events only for an outage on an existing tunnel: "at most one `path_down` per outage, followed by exactly one `path_up` or `path_lost`", and a fresh tunnel sends none. Solo has audit off (DT-13), so no `audit_session_start` arrives for T2 either.
+  - `features/session/rejoinMachine.ts::rejoinViewOf` clears a `lost` tunnel only when a later `path_up` arrives on some tunnel, and `sessionStore` ignores further events for a lost tunnel. So nothing can ever clear the banner.
+- **Fix:**
+  - The lost view ends once local ADB for that session becomes **attached** after the lost was recorded. Use `attachmentOf(session.adbAddr, adb) === "attached"`.
+  - Require a transition seen after the lost: not-attached → attached. A stale `device` row from before the outage must not hide a fresh lost.
+  - Keep the rule pure (`rejoinMachine`, with the attachment and its observed time passed in) rather than adding state to `RejoinBanner`.
+  - A later `path_up` still clears the banner as today, and Dismiss is unchanged.
+- **Files:** `src/features/session/{rejoinMachine.ts,RejoinBanner.tsx}` and their tests; `SessionCard.tsx` only if a prop must pass through.
+- **Tests first:**
+  - lost, then ADB attached (transition) → no banner;
+  - lost while ADB was already attached and never dropped → banner stays;
+  - lost, then a `path_up` on another tunnel → no banner (regression);
+  - holding text and Dismiss unchanged;
+  - P07 stays green.
+  - An optional real-daemon e2e (lost then reattach) is welcome if the rejoin window can be shortened; otherwise give manual evidence on the phone.
+- **Out of scope:** auto `adb connect` after a lost, and any SDK change (a "tunnel opened" event would be an SDK ask, §7).
+
+### BF-02 · Windows GNU dev build setup and check
+- **Issue:** [#53](https://github.com/SumukhaK/Setu-Desktop/issues/53).
+  - Setup: Windows 10 with the GNU Rust toolchain (`x86_64-pc-windows-gnu`).
+  - Failure: `npm run tauri dev` fails at the final link (`cannot find -lmingwex`, `-lgcc`, `crtend.o`, …). rustup's self-contained `ld.exe` resolves first and has no MinGW runtime libraries.
+  - Workaround: prepending a full WinLibs `mingw64\bin` to `PATH` fixes it.
+  - CI never sees this, because `gates-windows` uses MSVC.
+  - This is a developer setup gap, not product code. `build.rs` already handles the GNU WebView2Loader copy.
+- **Fix:**
+  1. Add a README "Windows development" section:
+     - MSVC is recommended and matches CI: VS Build Tools "Desktop development with C++", then `rustup default stable-x86_64-pc-windows-msvc`.
+     - The GNU alternative: WinLibs UCRT/POSIX/SEH, `mingw64\bin` on `PATH`, then check with `gcc --version` and `where ld`.
+     - The non-fatal `.rsrc merge failure: multiple non-default manifests` warning is expected on GNU.
+  2. Add `scripts/dev.ps1` plus `"dev:desktop": "powershell -NoProfile -File scripts/dev.ps1"`:
+     - read the `host:` line of `rustc -vV`;
+     - on `*-windows-gnu`, prepend `SETU_MINGW_BIN` to `PATH` for the child process if set;
+     - then require `gcc` on `PATH` and check that `gcc -print-file-name=libmingwex.a` resolves to an existing file;
+     - if not, print the exact WinLibs steps and exit 1;
+     - otherwise, and on any non-GNU host, run `npm run tauri dev`.
+  3. Fix the README intro, which still says "Browser wireframes".
+- **Files:** `README.md`, `scripts/dev.ps1`, `package.json`.
+- **Tests first:**
+  - A Pester-free check is enough: run the script's detection function from a `node:test` (via `powershell -File` with a `-CheckOnly` switch). It must exit 1 with the remediation text when `PATH` has no MinGW, and exit 0 on an MSVC host.
+  - Run that in `gates-windows`. This shares the `test:scripts` hook DT-17 adds; if BF-02 lands first, add the hook here.
+  - Manual: a fresh GNU shell without MinGW gets the message instead of the linker dump.
+- **Out of scope:** a Windows GNU CI job; switching CI off MSVC.
 
 ## 6. Setu-mobile tickets (in order)
 
