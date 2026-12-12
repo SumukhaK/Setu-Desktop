@@ -1,126 +1,119 @@
-# Builder prompt · DT-15 · Corporate device directory
+# Builder prompt · DT-16 · Corporate recovery and end states
 
 You are the builder for one ticket in `SumukhaK/Setu-Desktop`. Do this ticket only, open one PR, then stop.
 
 ## 0. Read first (in this order, nothing else)
 
-1. `docs/CODEBASE_MEMORY.md` (AD-1 to AD-15, especially AD-5, AD-9, AD-11 and AD-14).
-2. `docs/TDD_TICKETS.md` §5 "DT-15", §3 P08/P09/P21.
-3. `docs/JOURNEYS.md` J3 step 1 (the Corporate presence rules), the Daemon lifecycle `events.dropped` bullet, and P08/P09/P21.
-4. `docs/SCREENS.md` D03 and "Prototype RPC boundary".
-5. Setu-SDK v1.1.0 `API_SPEC.md` §2.1 (`devices.presence`), §2.2 (`events.dropped`), §5.2 (presence for users): https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
-6. The v1.1.0 source the facts below came from: `core/internal/daemon/daemon.go` (`devices.presence`, error table), `core/pkg/genadb/presence.go`, `core/internal/engine/relay.go` (`presence()`), `core/internal/engine/corporate.go` (`devicesFor`).
-7. The code you'll use or change: `src-tauri/src/commands/{devices.rs,mod.rs}`, `src-tauri/src/app/mod.rs`, `src-tauri/tests/{device_commands.rs,e2e_real_daemon.rs,support}`, `src/{App.tsx,main.tsx}`, `src/app/{DevicesPage,WorkspacePage}.tsx`, `src/features/devices/*`, `src/state/{clock,useSessions,sessionStore}.ts`, `src/platform/tauri.ts`, `src/styles/app.css`.
+1. `docs/CODEBASE_MEMORY.md` (AD-1 to AD-15, especially AD-2, AD-5, AD-9 and AD-11).
+2. `docs/TDD_TICKETS.md` §5 "DT-16" (and the UK-03 note in it), §3 P10/P11/P13/P22, §2.4 J4 denials table.
+3. `docs/JOURNEYS.md` J4 (Corporate denials), J5 (Reconnect) and P10, P11, P13, P22.
+4. `docs/SCREENS.md` D06 and D07.
+5. Setu-SDK v1.1.0 `API_SPEC.md` §2.3 (error table) and §5.3 (session cap): https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
+6. The v1.1.0 source the facts below came from: `core/internal/engine/errors.go` (`deniedError`), `core/internal/engine/relay.go` (grant and revocation checks), `core/internal/daemon/daemon.go` (error table).
+7. The code you'll use or change: `src-tauri/src/commands/{session.rs,corporate.rs}`, `src-tauri/src/app/mod.rs`, `src-tauri/tests/{session_commands.rs,device_commands.rs,corporate_commands.rs,e2e_real_daemon.rs}`, `src/features/{pair,devices,session,corporate}/*`, `src/app/WorkspacePage.tsx`, `src/App.tsx`.
 
 **Facts this ticket relies on (verified by the architect on 2026-12-12 against `develop` and a live SDK v1.1.0 corporate relay + daemon):**
 
-- `devices.presence` takes no params and returns `{devices:[{device_id, online, connected_at?, transport?, sessions}]}`. The daemon does not decode params for it (extra keys are ignored), but send **no params** (`call("devices.presence", None)`).
-- The list is **every device the policy grants the signed-in user, sorted by id, offline ones included**. An offline device is `{device_id, online:false, sessions:0}` with no `connected_at`/`transport`. A user with no grants gets `{devices:[]}`.
-- Online: `{device_id:"dev-A", online:true, connected_at:"2026-12-12T05:42:11.475115573Z", transport:"tcp", sessions:0}`. `transport` is how the **phone reaches the relay** (`tcp|ws|wss`), not the session path (P09). `sessions` counts relayed sessions to that device from **any** user.
-- A device that disconnects shows `online:false` on the next call (seen within 1.5 s). A device revoked by the admin is reported `online:false` (never available); revocation is not revealed.
-- Errors seen live: corporate daemon **without a token** → `-32010` denied (`"presence needs corporate mode and an identity token"`); **Solo** daemon → `-32010`; **relay unreachable** → `-32603` internal (`"dial tcp …: connection refused"`), **not** `-32011`. From the source: revoked user → `-32014`; token invalid/expired → `-32015`/`-32016`.
-- There is **no presence event**. Presence is poll-only.
-- The corporate supervisor's `NicknameStore` already uses the active workspace's state dir (DT-14), so `device_set_nickname` works for corporate ids unchanged. `session_connect_device` already works for a granted id.
-- `DeviceDetail` only reads `device.device_id` and `device.nickname`.
-- The event hub bumps its epoch on every resync (`events.dropped`, a new connection, `session_resync` from tray restore). The UI already holds that number as `useSessions(...).epoch`.
-- A corporate `setu relay` exits at start unless its `--state` dir already exists (it creates `relay-audit.jsonl` and `audit-anchor.key` there). `setu keygen --state D` prints one JSON line `{"event":"pubkey","pubkey":"<43-char base64url>"}`.
-- CI `e2e-linux` already builds `setu`, `setu-daemon` and `genadb-testidp`; no workflow change is needed.
+- Corporate `session.connect {device_id}` answers seen live: no identity token → `-32010` denied; a device the policy does not grant this user → `-32017` no_grant; a granted device that is offline → `-32011` unavailable; a granted online device → `SessionInfo`; the device revoked by the admin → `-32014`; the **user** revoked → `-32014` (same code, and `devices.presence` also answers `-32014`).
+- From the source: the relay's refusal reason maps `"revoked"` → `-32014`, any reason containing `expired` → `-32016`, `no grant` → `-32017`, any other reason containing `token` → `-32015`, anything else → `-32010`. **`-32018` blocked is never returned to a desktop in v1.1.0**: a device whose MDM disallows debugging emits a local `blocked` event and never registers, so the desktop sees it as offline (`-32011`). Map `-32018` anyway, because it is in the table.
+- `commands::session::{connect_with_code, connect_with_device}` today map only `BadCode`, `Unavailable`, `Cancelled` (code) and `NotPaired`, `Revoked`, `Unavailable`, `Cancelled` (device); every other code becomes `failed { code }`. `rpc::SetuError` already has `Denied`, `TokenInvalid`, `TokenExpired`, `NoGrant`, `Blocked`.
+- UK-03 already shows the Solo end states (`peer_closed` with reason, `session_expired`, abnormal `session_down`) in `features/session/EndedNotice.tsx`, with a manual **Reconnect** that calls `DevicesPort.connect`. A Reconnect is a fresh `session.connect`, which presents the current identity token again; nothing retries on its own.
+- DT-14 starts the corporate daemon with `--label <saved Solo label, else computer name>` inline in `app/mod.rs` (not unit-testable), and corporate hides Settings, so a corporate user cannot see or change that label today.
+- v1.1.0 exposes **no authoritative session deadline**. The token's `expires_at` (shown as "Signed in as … until …") is a credential expiry, not a session deadline.
+- The corporate admin API (`setu relay --admin 127.0.0.1:<port> --admin-token <t>`) answers `POST /v1/revoke {"device":…}` / `{"user":…}` and `POST /v1/unrevoke` with `{ok, persisted, sessions_killed}`.
 
 ## 1. Goal
 
-In a corporate workspace, the **Devices** page lists the user's granted devices from `devices.presence` with honest availability: **Online** or **Offline** only from a successful snapshot received less than 60 s ago, otherwise **Last seen unknown**. The user can set a local nickname and connect to a device by id. Solo is unchanged.
+Give every corporate denial and end state a clear sentence and one recovery path: credential problems route to **Sign in via SSO**, grant and revocation problems tell the user to contact their administrator, the corporate session cap says it was the organization's limit, and nothing ever retries on its own. Show the user the label phones see for this computer. Solo copy stays as it is.
 
 Out of scope:
 
-- Corporate recovery copy for `-32014..-32018`, `-32025`, `-32026` and P22 (DT-16). Connect errors keep today's `connectMessage` mapping.
-- Showing `transport`, `connected_at` or a "last seen" time. Forget in corporate (grants are managed by the org).
-- Any presence push, background polling while the Devices page is closed, or Solo presence.
+- Corporate sign-out, a live-session revocation banner (no new event exists), auto-reconnect, a T−5 countdown, editing the label in corporate (Settings stays hidden; D10 managed Settings is not this ticket).
+- DT-17 packaging, the SDK v1.1.1 asks (`peer_user`, session `expires_at`).
 
 ## 2. Files (change only these)
 
 ```
-src-tauri/src/commands/devices.rs          PresenceRow, PresenceOutcome, device_presence()
-src-tauri/src/commands/mod.rs              re-export the new items
-src-tauri/src/app/mod.rs                   #[tauri::command] devices_presence + register it
-src-tauri/tests/device_commands.rs         presence tests (FakeDaemon)
-src-tauri/tests/e2e_real_daemon.rs         real corporate relay presence test
-src/features/devices/presencePort.ts       type-only PresencePort + outcome mirror + messages
-src/state/presenceStore.ts                 pure snapshot reducer + freshness view
-src/state/usePresence.ts                   poll / focus / epoch hook
-src/features/devices/CorporateDirectory.tsx  the corporate list
-src/features/devices/DeviceDetail.tsx      narrow the device prop; optional canForget
-src/app/DevicesPage.tsx                    Solo list or corporate directory
-src/app/WorkspacePage.tsx                  replace the "arrives in DT-15" line
-src/App.tsx                                Devices in corporate; pass presencePort + epoch
-src/main.tsx                               pass tauriPresencePort
-src/platform/tauri.ts                      tauriPresencePort
-src/state/presenceStore.test.ts            new
-src/state/usePresence.test.tsx             new
-src/features/devices/CorporateDirectory.test.tsx  new
-src/App.test.tsx                           corporate Devices rail + copy change
-src/styles/app.css                         only if a presence tone needs a rule
+src-tauri/src/commands/session.rs          ConnectOutcome gains denied, token_invalid, token_expired, no_grant, blocked; one shared mapper
+src-tauri/src/commands/corporate.rs        corporate_config(); CorporateStatus.label
+src-tauri/src/app/mod.rs                   use corporate_config(); pass the label into status
+src-tauri/tests/session_commands.rs        code-path mapping
+src-tauri/tests/device_commands.rs         device-path mapping
+src-tauri/tests/corporate_commands.rs      corporate_config --label, status label
+src-tauri/tests/e2e_real_daemon.rs         no_grant and revoked against the real corporate relay
+src/features/pair/pairPort.ts              ConnectOutcome mirror + Solo copy for the new variants
+src/features/corporate/endStates.ts        pure: (outcome | end reason, mode) → { message, action }
+src/features/corporate/RecoveryPanel.tsx   message + optional "Sign in via SSO" button
+src/features/corporate/corporatePort.ts    CorporateStatus.label
+src/features/devices/DeviceDetail.tsx      render connect errors through RecoveryPanel
+src/features/devices/CorporateDirectory.tsx  pass onSignIn through
+src/app/DevicesPage.tsx                    pass onSignIn through
+src/features/session/EndedNotice.tsx       corporate session-cap copy; Reconnect errors through RecoveryPanel
+src/app/WorkspacePage.tsx                  pass mode/onSignIn to EndedNotice; corporate label line
+src/App.tsx                                pass signIn + mode down
+src/features/corporate/endStates.test.ts   new
+src/features/corporate/RecoveryPanel.test.tsx  new
+src/features/session/EndedNotice.test.tsx  corporate cases
+src/features/devices/DeviceDetail.test.tsx corporate denial cases
+src/App.test.tsx                           P13 no countdown, label line
 ```
 
-Don't touch anything else: no `docs/`, no Tauri capabilities, no `tauri.conf.json`, no npm or Cargo dependency, no CI. Say in the PR if any other file is unavoidable.
+Don't touch anything else: no `docs/`, no CI, no Tauri capabilities, no `tauri.conf.json`, no dependency. Say in the PR if any other file is unavoidable.
 
 ## 3. Decisions (fixed by the architect; do not reinterpret)
 
-### 3.1 Native command
+### 3.1 Native connect outcomes
 
-- `commands/devices.rs`: `pub async fn device_presence(client: Option<RpcClient>, store: &NicknameStore) -> PresenceOutcome`.
-- `PresenceRow { device_id: String, online: bool, sessions: u32, nickname: Option<String> }` (Serialize). **Drop `transport` and `connected_at` at the bridge**: P09 forbids the first as a path and P08 forbids the second as a clock, and nothing in D03 needs them. Join nicknames by exact id (AD-14), keep the daemon's order, skip rows whose id fails `valid_device_id`. Clamp a negative or huge `sessions` by deserializing as `u32` (a row that fails to decode makes the whole result malformed).
-- `PresenceOutcome` (serde tag `outcome`, snake_case): `listed { devices }`, `not_ready` (no Ready client), `sign_in_needed` (`-32010`, `-32015`, `-32016`), `revoked` (`-32014`), `timed_out` (10 s, `tokio::time::timeout` around the call), `failed { code: Option<i64> }` (everything else, including `-32603` relay unreachable and a malformed result → `code: None`). No error text crosses.
-- `app/mod.rs`: `devices_presence(state) -> Result<PresenceOutcome, String>` using `ready_client(&state)` and `state.nicknames`, registered in `generate_handler!`. It runs in Solo too and maps to `sign_in_needed` there; the UI never calls it in Solo.
+- Add to `ConnectOutcome` (serde tag `outcome`, snake_case): `denied` (`-32010`), `token_invalid` (`-32015`), `token_expired` (`-32016`), `no_grant` (`-32017`), `blocked` (`-32018`). Keep every existing variant and its meaning.
+- Replace the two `match` tails with one `fn connect_error(error: SetuError) -> ConnectOutcome` used by both `connect_with_code` and `connect_with_device` (it also covers `BadCode`, `NotPaired`, `Revoked`, `Unavailable`, `Cancelled`). Map by `SetuError` variant (AD-2), never by message text. Unknown codes stay `failed { code }`. No error text crosses.
+- Solo cannot produce the new codes in practice; mapping them in the shared function is still correct and is simpler than two mappers.
 
-### 3.2 UI port and store
+### 3.2 Corporate label (P22 desktop half)
 
-- `presencePort.ts` (type-only, AD-9): `PresenceRow`, `PresenceOutcome` mirrors, `interface PresencePort { presence(): Promise<PresenceOutcome> }`, and `presenceMessage(outcome)`: `not_ready` → "The Setu service isn't ready yet. Try again in a moment."; `sign_in_needed` → "Sign in with your organization to see your devices."; `revoked` → "Your access was revoked. Contact your administrator."; `timed_out` / `failed` → "Couldn't reach your organization's relay. Availability is unknown." (append ` (error N)` when `code` is a number). `listed` → `null`.
-- `presenceStore.ts`, pure: state `{ rows: PresenceRow[], receivedAt: number | null, lastFailed: boolean, message: string | null }`.
-  - `listed` at `now` → `rows` replaced, `receivedAt = now`, `lastFailed = false`, `message = null`.
-  - any other outcome (or a rejected invoke, which the hook maps to `failed { code: null }`) → keep `rows`, `lastFailed = true`, `message = presenceMessage(...)`. `receivedAt` is left alone.
-  - `availabilityOf(state, row, now)`: `"unknown"` when `receivedAt === null`, `lastFailed`, or `now - receivedAt >= 60_000`; else `row.online ? "online" : "offline"`. The clock is the injected `Clock` (monotonic `performance.now()`); `connected_at` is never read anywhere.
-- `usePresence(port, clock, epoch, enabled)`:
-  - When `enabled`: fetch once on mount, then every **30 s**, on `window` `focus`, and whenever `epoch` increases (that is the P21 resync: the hub bumps the epoch after `events.dropped`, a reconnect or a tray restore). Presence has no events, so "before applying further events" needs no ordering; the next snapshot is enough.
-  - A request counter drops a response that is older than one already applied.
-  - Re-render at `receivedAt + 60_000` (one timer) so a stale snapshot flips to **Last seen unknown** without waiting for the next poll.
-  - Clear every timer and the focus listener on unmount or when `enabled` turns false; no update after unmount.
-  - Not enabled (Solo, or the Devices page not shown) → no calls at all.
+- Move the inline corporate `DaemonConfig` construction from `app/mod.rs` into `pub fn corporate_config(daemon_path: PathBuf, profile: &CorporateProfile, saved_label: Option<String>, computer_name: Option<String>, identity_file: PathBuf) -> DaemonConfig` in `commands/corporate.rs`. Same fields as today: profile relay + pin, `label = saved_label.or(computer_name)`, `proxy: None`, `adb_path: None`, `CorporateFlags { identity_file, policy_file }`. `app/mod.rs` calls it; behaviour is unchanged.
+- Add `label: Option<String>` to `CorporateStatus` (the label the corporate daemon was started with; `None` in Solo). It is not a secret. Mirror it in `corporatePort.ts`.
+- Workspace page, corporate only, under the signed-in line: **Phones see this computer as “<label>” (unverified).** Omit the line when `label` is `null`. Do not add an edit control.
 
-### 3.3 Directory UI
+### 3.3 Recovery copy and actions
 
-- `DevicesPage` takes `mode`. Solo: unchanged `DeviceList`. Corporate: heading **Devices**, subtitle **"Devices your organization lets you use"**, then `CorporateDirectory`.
-- `CorporateDirectory({ presencePort, devicesPort, clock, epoch, liveDeviceIds })`: a `.card.device-card` with `<h2>` **Organization devices**, the store message as a `role="alert"` `.notice` with a **Refresh** button (calls the same fetch), the empty copy **"Your organization hasn't granted you any devices."** when the last snapshot listed none, and a `.list` of `.list-row` buttons reading `"<nickname> · <device_id> · <Online|Offline|Last seen unknown>"` (no nickname → `"<device_id> · …"`), plus **"· N sessions open"** only when online, fresh and `sessions > 0` (`1 session open` for one).
-- Selecting a row opens `DeviceDetail` with `canForget={false}`. Narrow `DeviceDetail`'s `device` prop to `Pick<DeviceRow, "device_id" | "nickname">` and add `canForget?: boolean` (default `true`); when false, the Forget button and its confirm are not rendered. Solo behaviour and its tests stay as they are. After a nickname save or a connect, refetch presence.
-- Connect stays enabled whatever the availability (a stale "Offline" must not block a real connect); the daemon's answer decides.
-- `App.tsx`: add `"devices"` to the rail in corporate too when both `devicesPort` and `presencePort` are present; pass `mode`, `presencePort`, `clock` and `sessions.epoch`. `usePresence` is enabled only while the corporate Devices page is mounted.
-- `WorkspacePage`: replace "Device access is managed by your organization. The directory arrives in DT-15." with **"Device access is managed by your organization. Open Devices to connect."** Keep **Pair new device** hidden in corporate.
-- Tones, if you show a status chip: Online `.status.good`, Last seen unknown `.status.warning`, Offline plain text. No inline styles; the production CSP must stay happy.
+`endStates.ts` exports `recoveryOf(outcome: ConnectOutcome, mode: WorkspaceMode): { message: string; action: "sign_in" | null } | null` (`null` for `connected`/`cancelled`). Corporate copy:
 
-### 3.4 Boundaries
+| Outcome | Message | Action |
+| --- | --- | --- |
+| `denied` | Sign in with your organization to connect. | `sign_in` |
+| `token_invalid` | Your corporate token is invalid. Sign in via SSO to recover. | `sign_in` |
+| `token_expired` | Your corporate session expired. Sign in via SSO to resume. | `sign_in` |
+| `no_grant` | Your organization doesn't grant you this device. Contact your administrator. | none |
+| `revoked` | Access was revoked by your organization. Contact your administrator. | none |
+| `blocked` | This device's management policy disallows debugging. | none |
+| `unavailable` | The phone is offline or can't be reached. | none |
 
-- AD-1: `commands/` never imports Tauri; the wrapper lives in `app/mod.rs`.
-- AD-5/AD-11: presence carries no secret, but no daemon error text or `transport`/`connected_at` crosses the bridge.
-- AD-9: only `platform/tauri.ts` imports `@tauri-apps/api`; components take `PresencePort`.
-- AD-14: nicknames are keyed by the exact id and never sent to the daemon.
+Every other outcome uses today's `connectMessage` text with no action. In Solo, `recoveryOf` returns today's `connectMessage` text for every outcome (add plain Solo sentences for the five new variants in `pairPort.ts`'s `outcomeMessage`; they are not expected in Solo) and never an action.
+
+- `RecoveryPanel({ recovery, onSignIn })` renders the message in a `role="alert"` `.notice` and, when `action === "sign_in"` and `onSignIn` is given, a **Sign in via SSO** button that calls `onSignIn()` once per click. It never retries the connect; after signing in the user presses Connect or Reconnect again.
+- `DeviceDetail` renders connect failures through `RecoveryPanel` (it gets `mode` and an optional `onSignIn`); Solo output must be byte-for-byte the same text as today.
+- `EndedNotice` gets `mode` and an optional `onSignIn`. In corporate, `session_expired` reads **Your organization's session time limit was reached.** (Solo keeps "The session time limit was reached."). `peer_closed` and abnormal copy are unchanged in both modes. A failed **Reconnect** shows its outcome through `RecoveryPanel` (so a `token_expired` Reconnect offers SSO). Still one click, no auto-retry, and the notice still hides once the device is live again.
+- `App.tsx` passes its existing `signIn` callback and `mode` down. `onSignIn` is `undefined` in Solo.
+
+### 3.4 P13 (no countdown)
+
+- No component renders a countdown, a "minutes left" warning, or schedules a timer from `signed_in.expires_at`. Add a test proving that a corporate status whose `expires_at` is 2 minutes away shows only the existing "Signed in as … until …" line and no warning, before and after advancing fake timers by 5 minutes.
+
+### 3.5 Boundaries
+
+- AD-1: `commands/` never imports Tauri. AD-2: map by code/variant. AD-5/AD-11: no daemon message text, token or `token_id` crosses the bridge. AD-9: only `platform/tauri.ts` imports `@tauri-apps/api` (no change expected there).
 
 ## 4. TDD: write these tests first, see them fail, then implement
 
-- **`tests/device_commands.rs`** (FakeDaemon):
-  - P08 listed: `devices.presence` called once with **no `params`**; rows keep daemon order, join nicknames by exact id, and the serialized outcome JSON contains no `transport` and no `connected_at`.
-  - Empty list → `listed { devices: [] }`; a row with an invalid id is skipped; a malformed result (missing `devices`, `online` not a bool, negative `sessions`) → `failed { code: None }`.
-  - `-32010`, `-32015`, `-32016` → `sign_in_needed`; `-32014` → `revoked`; `-32603` and `-32011` → `failed { code }`; no client → `not_ready`; a reply delayed past the timeout → `timed_out` (use a short test timeout through a `pub(crate)`/test seam or `tokio::time::pause`, not a real 10 s wait).
-  - A nickname change leaves the id and the presence row unchanged (P08 last sentence).
-- **`tests/e2e_real_daemon.rs`** (skips unless `SETU_E2E_BIN_DIR` has `setu`, `setu-daemon`, `genadb-testidp`):
-  - `genadb-testidp init --dir <idp> --relay-id e2e-relay --grant alice:dev-A,dev-B --grant bob:`.
-  - `mkdir <relay-state>`, then `setu relay --mode corporate --policy <idp>/policy.json --listen 127.0.0.1:<free port> --state <relay-state>`.
-  - Corporate `setu-daemon --mode corporate --identity-file <empty file> --policy <idp>/policy.json --relay 127.0.0.1:<port>`; `devices.presence` before any token → `-32010`.
-  - Issue a user token for `alice` bound to `identity.public_key`, `auth.set_token`, then `device_presence` → `listed` `[dev-A offline 0, dev-B offline 0]`.
-  - Bring `dev-A` online: `setu keygen --state <devA>` → pubkey; `genadb-testidp issue --dir <idp> --sub dev-A --typ device --key <pubkey>`; `setu device --mode corporate --relay 127.0.0.1:<port> --enroll <jwt> --policy <idp>/policy.json --state <devA> --adbd 127.0.0.1:9`. Poll until `dev-A` is `online:true` (≤ 10 s), `dev-B` still offline.
-  - Kill the device agent; poll until `dev-A` is offline again (≤ 10 s).
-- **`src/state/presenceStore.test.ts`**: fresh at 59 999 ms, unknown at exactly 60 000; never fetched → unknown; a failure after a success keeps the rows and makes every row unknown; a later success clears it; revoked device (`online:false`) shows offline; `connected_at` is not even in the type.
-- **`src/state/usePresence.test.tsx`** (fake timers, fake port): one call on mount; a call at 30 s; a call on `window` focus; a call when `epoch` goes 3 → 4 and none when it stays; stale responses dropped (resolve the first after the second); a rejected promise maps to the failed message; the 60 s re-render flips to unknown with no new poll; nothing runs after unmount or with `enabled=false`.
-- **`src/features/devices/CorporateDirectory.test.tsx`**: row copy for online/offline/unknown and the sessions suffix; empty-grant copy; each message and Refresh; selecting a row shows nickname + Connect and **no Forget**; connect calls `devicesPort.connect(exact id)`; `document.body.textContent` never contains `tcp`, `wss` or the fixture `connected_at`.
-- **`src/App.test.tsx`**: corporate shows **Devices** in the rail and opens the directory (no Settings still); Solo Devices page unchanged; the Workspace copy change.
+- **`tests/session_commands.rs`** (FakeDaemon, code path): `-32010` → `denied`, `-32015` → `token_invalid`, `-32016` → `token_expired`, `-32017` → `no_grant`, `-32018` → `blocked`; existing `bad_code`/`unavailable`/`cancelled` cases still pass; an unknown `-32099` → `failed { code: -32099 }`; serialized JSON never contains the daemon `message`.
+- **`tests/device_commands.rs`** (device path): the same five plus `-32014` → `revoked` and `-32012` → `not_paired`.
+- **`tests/corporate_commands.rs`**: `corporate_config` puts `--label <saved>` in `to_args()` when a label is saved, the computer name otherwise, and no `--label` when both are `None`; relay/pin/identity/policy flags unchanged; `CorporateStatus` serializes `label`.
+- **`tests/e2e_real_daemon.rs`** (extend the DT-15 corporate presence setup, or a new test with the same skip rule): start the relay with `--admin 127.0.0.1:<free port> --admin-token <random>`; with `genadb-testidp init … --grant alice:dev-A --grant bob:` (so no one is granted `dev-B`), signed in as `alice`: `connect_with_device("dev-B")` → `no_grant`; with `dev-A` offline → `unavailable`; bring `dev-A` online → `connected` (then `session.stop`); `POST /v1/revoke {"device":"dev-A"}` → `connect_with_device("dev-A")` → `revoked`. Build the admin bearer header from parts; do not commit a literal credential-looking URL.
+- **`src/features/corporate/endStates.test.ts`**: every row of the §3.3 table in corporate; Solo returns today's text and never an action for all outcomes; `connected`/`cancelled` → `null`.
+- **`src/features/corporate/RecoveryPanel.test.tsx`**: SSO button only for `sign_in` with a handler; one call per click; no button in Solo.
+- **`src/features/devices/DeviceDetail.test.tsx`**: corporate `token_expired` shows the SSO button and calling it does not call `connect` again; corporate `no_grant` shows the admin copy and no button; the existing Solo assertions still pass unchanged.
+- **`src/features/session/EndedNotice.test.tsx`**: corporate `session_expired` copy; Solo copy unchanged; a corporate Reconnect that returns `token_expired` shows the SSO button; no automatic second `reconnect` call (fake timers, advance 60 s).
+- **`src/App.test.tsx`**: P13 as in §3.4; corporate label line present with a label and absent without; Solo shows no label line.
 
 ## 5. Gates (all must pass before you push)
 
@@ -146,27 +139,27 @@ $env:SETU_E2E_BIN_DIR="<dir with setu, setu-daemon, genadb-testidp>"
 cargo test --test e2e_real_daemon -- --nocapture
 ```
 
-All three CI jobs (`gates-linux`, `gates-windows`, `e2e-linux`) must be green on the PR head.
+All three CI jobs (`gates-linux`, `gates-windows`, `e2e-linux`) must be green on the PR head. `tests/corporate_commands.rs` has a known intermittent failure in `stopping_after_an_attached_switch_leaves_the_daemon_reachable` and the sign-in tests (tracked as UK-07); if one of those fails on a run, re-run once and say so in the PR, but never weaken or skip them.
 
 Don't use any of these: `#[allow(...)]`, `unwrap()` outside tests, `eslint-disable`, `@ts-ignore` / `@ts-expect-error`, `any`, non-null `!`, inline styles. If a gate fails for a reason you can't fix in code, stop and report the exact error.
 
-**Manual check** (name the OS; optional if you have no corporate setup, then say so): run the app against the e2e-style corporate relay with `SETU_CORP_PROFILE`, sign in, open **Devices**, and screenshot: both granted devices **Offline**; `dev-A` **Online** after its agent starts; **Last seen unknown** about a minute after stopping the relay.
+**Manual check** (optional; name the OS or say why skipped): against the e2e-style corporate relay, connect to an ungranted id and a revoked device from Devices and screenshot both messages; let a token expire and screenshot the SSO button on Connect.
 
 ## 6. Karpathy pillars (enforced at review)
 
-1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: why `transport`/`connected_at` are dropped at the bridge, why a failed poll makes every row unknown, why polling runs only while the page is open, and that `sessions` counts all users' sessions.
-2. **Simplicity first.** One command, one pure store, one hook, one component. Keep new files under ~200 lines. No new dependency, no context provider, no global poller.
-3. **Surgical changes.** Touch only §2. Branch from latest **`develop`** as `feature/DT-15-corporate-directory`, with atomic commits:
+1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: one shared connect mapper for both paths, why `-32018` is mapped though v1.1.0 never sends it, that recovery never retries on its own, and that the label is shown read-only.
+2. **Simplicity first.** One pure mapping module, one small component, no new state library or context. Keep new files under ~150 lines.
+3. **Surgical changes.** Touch only §2. Branch from latest **`develop`** as `feature/DT-16-corporate-recovery`, with atomic commits:
    - `test(desktop): …` red (Rust, e2e, UI)
    - `feat(desktop): …` green
-4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, green gate output and CI links into the PR. List every existing test you had to change and why (only the copy change and the `DeviceDetail` prop type should need it).
+4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, green gate output and CI links into the PR. List every existing test you had to change and why.
 
 ## 7. PR and hard stop
 
-Open one PR **against `develop`** titled `feat(desktop): DT-15 corporate device directory`, with this body:
+Open one PR **against `develop`** titled `feat(desktop): DT-16 corporate recovery and end states`, with this body:
 
 ```
-Ticket: DT-15 (docs/TDD_TICKETS.md §5) · JOURNEYS P08, P09, P21 · SCREENS D03
+Ticket: DT-16 (docs/TDD_TICKETS.md §5) · JOURNEYS P10 (desktop half), P11, P13, P22 (desktop half) · SCREENS D06, D07
 
 ## Assumptions & Trade-offs
 - …
@@ -178,7 +171,7 @@ Ticket: DT-15 (docs/TDD_TICKETS.md §5) · JOURNEYS P08, P09, P21 · SCREENS D03
 - red, green, CI links, counts, manual check (OS, screenshots) or why it was skipped, changed existing tests
 
 ## Out of scope (left for later tickets)
-- DT-16 corporate recovery copy and P22; showing transport or a last-seen time; corporate forget
+- corporate sign-out, live-session revocation banner, editing the corporate label (D10), DT-17 packaging
 ```
 
-Then stop immediately. Don't start DT-16, don't edit `docs/`, and don't merge.
+Then stop immediately. Don't start DT-17, don't edit `docs/`, and don't merge.
