@@ -372,6 +372,7 @@ export function App({
           }}
           reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
           mode={mode}
+          label={corporateStatus?.label ?? null}
           org={org}
           relay={corporateStatus?.relay ?? null}
           starting={corporateStatus?.starting ?? false}
@@ -399,6 +400,7 @@ export function App({
             clock={clock}
             epoch={sessions.epoch}
             liveDeviceIds={live.map((session) => session.deviceId)}
+            onSignIn={corporateMode ? signIn : undefined}
           />
         ) : null
       ) : page === "audit" && auditPort !== undefined ? (

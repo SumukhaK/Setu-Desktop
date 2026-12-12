@@ -12,6 +12,7 @@ export function DevicesPage({
   clock,
   epoch,
   liveDeviceIds,
+  onSignIn,
 }: {
   mode: WorkspaceMode;
   port: DevicesPort;
@@ -19,6 +20,7 @@ export function DevicesPage({
   clock: Clock;
   epoch: number;
   liveDeviceIds: readonly string[];
+  onSignIn?: () => void;
 }) {
   const corporate = mode === "corporate" && presencePort !== undefined;
   return (
@@ -40,6 +42,7 @@ export function DevicesPage({
           clock={clock}
           epoch={epoch}
           liveDeviceIds={liveDeviceIds}
+          onSignIn={onSignIn}
         />
       ) : (
         <DeviceList port={port} liveDeviceIds={liveDeviceIds} />

@@ -1048,6 +1048,7 @@ async fn run_recovery(bin_dir: PathBuf) {
     for dir in [&idp_dir, &relay_state, &state, &device_state] {
         std::fs::create_dir_all(dir).expect("recovery state dir");
     }
+    let (echo_addr, echo_stop) = start_echo();
 
     testidp(
         &bin_dir,
@@ -1177,7 +1178,7 @@ async fn run_recovery(bin_dir: PathBuf) {
             "--state",
             device_state.to_str().expect("utf-8 device state path"),
             "--adbd",
-            "127.0.0.1:9",
+            &format!("127.0.0.1:{}", echo_addr.port()),
         ])
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -1234,6 +1235,7 @@ async fn run_recovery(bin_dir: PathBuf) {
     );
 
     drop(device);
+    drop(echo_stop);
     drop(guard);
     drop(relay);
 }

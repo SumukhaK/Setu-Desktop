@@ -7,6 +7,11 @@ export type ConnectOutcome =
   | { outcome: "unavailable" }
   | { outcome: "not_paired" }
   | { outcome: "revoked" }
+  | { outcome: "denied" }
+  | { outcome: "token_invalid" }
+  | { outcome: "token_expired" }
+  | { outcome: "no_grant" }
+  | { outcome: "blocked" }
   | { outcome: "cancelled" }
   | { outcome: "failed"; code: number | null };
 
@@ -28,6 +33,16 @@ export function outcomeMessage(outcome: ConnectOutcome): string | null {
       return "This device isn't paired any more. Pair it again with a new code.";
     case "revoked":
       return "Access to this device was revoked.";
+    case "denied":
+      return "The connection was denied. Try connecting again.";
+    case "token_invalid":
+      return "The saved sign-in is invalid. Try connecting again.";
+    case "token_expired":
+      return "The saved sign-in has expired. Try connecting again.";
+    case "no_grant":
+      return "This computer doesn't have access to this device.";
+    case "blocked":
+      return "This device's management policy disallows debugging.";
     case "not_ready":
       return "The Setu service isn't ready yet. Try again in a moment.";
     case "already_pending":

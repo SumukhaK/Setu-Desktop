@@ -41,9 +41,7 @@ mod shell {
         cancel_pending, connect_with_code, device_presence, pair_adb, run_doctor, ConnectOutcome,
         DoctorOutcome, PairAdbOutcome, PendingConnect, PresenceOutcome,
     };
-    use crate::daemon::{
-        CorporateFlags, DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace,
-    };
+    use crate::daemon::{DaemonState, Supervisor, SupervisorOptions, Workspace};
     use crate::events::{start as start_event_hub, EventHub};
     use crate::identity::profile::CorporateProfile;
     use crate::store::nicknames::NicknameStore;
@@ -570,22 +568,13 @@ mod shell {
                 let daemon_path =
                     resolve_daemon_path(std::env::var_os("SETU_DAEMON_PATH"), &exe_dir);
                 let config = match (effective_corporate, profile.as_ref()) {
-                    (true, Some(profile)) => {
-                        // The profile relay is authoritative; SETU_RELAY_URL
-                        // never applies to a corporate workspace.
-                        Some(DaemonConfig {
-                            daemon_path: daemon_path.clone(),
-                            relay: profile.relay.clone(),
-                            label: stored.label.clone().or_else(computer_name),
-                            adb_path: None,
-                            relay_pin: Some(profile.relay_pin.clone()),
-                            proxy: None,
-                            corporate: Some(CorporateFlags {
-                                identity_file: corporate_identity.clone(),
-                                policy_file: profile.policy_file.clone(),
-                            }),
-                        })
-                    }
+                    (true, Some(profile)) => Some(corporate::corporate_config(
+                        daemon_path.clone(),
+                        profile,
+                        stored.label.clone(),
+                        computer_name(),
+                        corporate_identity.clone(),
+                    )),
                     _ => build_config(
                         daemon_path.clone(),
                         fallback_relay.clone(),
@@ -604,6 +593,7 @@ mod shell {
                     None,
                     false,
                     None,
+                    config.as_ref().and_then(|config| config.label.clone()),
                 );
                 let supervisor = config.map(|config| {
                     let workspace = workspace.clone();

@@ -52,6 +52,7 @@ export function WorkspacePage({
   signInBusy = false,
   tokenRejected = false,
   onSignIn,
+  label = null,
 }: {
   port: DaemonPort;
   sessions: readonly LiveSession[];
@@ -82,6 +83,7 @@ export function WorkspacePage({
   signInBusy?: boolean;
   tokenRejected?: boolean;
   onSignIn?: () => void;
+  label?: string | null;
 }) {
   const count = sessions.length;
   const corporate = mode === "corporate";
@@ -107,6 +109,9 @@ export function WorkspacePage({
               Signed in as {signedIn.subject} · Expires{" "}
               {new Date(signedIn.expires_at).toLocaleString()}
             </p>
+          )}
+          {corporate && label !== null && (
+            <p className="muted">Phones see this computer as “{label}” (unverified).</p>
           )}
         </div>
         {onMoveToTray !== undefined && (
@@ -158,6 +163,8 @@ export function WorkspacePage({
           canReconnect={reconnect !== undefined && session.deviceId !== null}
           reconnect={reconnect ?? noReconnect}
           onDismiss={onDismissEnded}
+          mode={mode}
+          onSignIn={corporate ? onSignIn : undefined}
         />
       ))}
       {sessions.map((session) => (
