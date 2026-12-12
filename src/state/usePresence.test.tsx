@@ -31,10 +31,22 @@ function fakePort() {
   return { port, presence };
 }
 
-async function flush() {
-  await act(async () => {
+// React's act scheduler and Testing Library both use timers. Start the act
+// first, let the fake clock run the scheduler task, then await the act.
+async function settle(run: () => void = () => undefined) {
+  const pending = act(async () => {
+    run();
     await Promise.resolve();
   });
+  await vi.advanceTimersByTimeAsync(0);
+  await pending;
+}
+
+async function advance(ms: number) {
+  const pending = act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  await pending;
 }
 
 describe("usePresence", () => {
@@ -43,7 +55,9 @@ describe("usePresence", () => {
 
   beforeEach(() => {
     now = 0;
-    vi.useFakeTimers();
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
   });
 
   afterEach(() => {
@@ -54,22 +68,18 @@ describe("usePresence", () => {
     const { port, presence } = fakePort();
     renderHook(() => usePresence(port, clock, 0, true));
     expect(presence).toHaveBeenCalledTimes(1);
-    await flush();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
+    await settle();
+    await advance(30_000);
     expect(presence).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
+    await advance(30_000);
     expect(presence).toHaveBeenCalledTimes(3);
   });
 
   it("fetches on window focus", async () => {
     const { port, presence } = fakePort();
     renderHook(() => usePresence(port, clock, 0, true));
-    await flush();
-    act(() => {
+    await settle();
+    await settle(() => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(presence).toHaveBeenCalledTimes(2);
@@ -80,15 +90,15 @@ describe("usePresence", () => {
     const { rerender } = renderHook(({ epoch }) => usePresence(port, clock, epoch, true), {
       initialProps: { epoch: 3 },
     });
-    await flush();
+    await settle();
     expect(presence).toHaveBeenCalledTimes(1);
 
     rerender({ epoch: 3 });
-    await flush();
+    await settle();
     expect(presence).toHaveBeenCalledTimes(1);
 
     rerender({ epoch: 4 });
-    await flush();
+    await settle();
     expect(presence).toHaveBeenCalledTimes(2);
   });
 
@@ -99,18 +109,17 @@ describe("usePresence", () => {
     const presence = vi.fn((): Promise<PresenceOutcome> =>
       calls++ === 0 ? first.promise : second.promise,
     );
-    const { result } = renderHook(() => usePresence({ presence }, clock, 0, true));
+    const port: PresencePort = { presence };
+    const { result } = renderHook(() => usePresence(port, clock, 0, true));
 
-    act(() => {
+    await settle(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    await act(async () => {
+    await settle(() => {
       second.resolve(listed([row]));
-      await Promise.resolve();
     });
-    await act(async () => {
+    await settle(() => {
       first.resolve(listed([]));
-      await Promise.resolve();
     });
 
     expect(result.current.rows).toEqual([row]);
@@ -118,8 +127,9 @@ describe("usePresence", () => {
 
   it("maps a rejected invoke to the failed message and keeps any rows", async () => {
     const presence = vi.fn((): Promise<PresenceOutcome> => Promise.reject(new Error("invoke")));
-    const { result } = renderHook(() => usePresence({ presence }, clock, 0, true));
-    await flush();
+    const port: PresencePort = { presence };
+    const { result } = renderHook(() => usePresence(port, clock, 0, true));
+    await settle();
 
     expect(result.current.rows).toEqual([]);
     expect(result.current.lastFailed).toBe(true);
@@ -133,28 +143,23 @@ describe("usePresence", () => {
     const presence = vi.fn((): Promise<PresenceOutcome> =>
       fresh ? Promise.resolve(listed([row])) : new Promise(() => undefined),
     );
-    const { result } = renderHook(() => usePresence({ presence }, clock, 0, true));
-    await flush();
+    const port: PresencePort = { presence };
+    const { result } = renderHook(() => usePresence(port, clock, 0, true));
+    await settle();
     expect(result.current.rows).toEqual([row]);
 
     fresh = false;
     now = 30_000;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
+    await advance(30_000);
     const calls = presence.mock.calls.length;
 
     now = 60_000;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
+    await advance(30_000);
     expect(result.current.rows).toEqual([row]);
     expect(availabilityOf(result.current, row, now)).toBe("unknown");
 
     const afterFlip = presence.mock.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
+    await advance(500);
     expect(presence.mock.calls.length).toBe(afterFlip);
     expect(afterFlip).toBe(calls + 1);
   });
@@ -162,26 +167,22 @@ describe("usePresence", () => {
   it("does nothing while disabled or after unmount", async () => {
     const { port, presence } = fakePort();
     const disabled = renderHook(() => usePresence(port, clock, 0, false));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(90_000);
-    });
-    act(() => {
+    await advance(90_000);
+    await settle(() => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(presence).not.toHaveBeenCalled();
     disabled.unmount();
 
     const enabled = renderHook(() => usePresence(port, clock, 0, true));
-    await flush();
+    await settle();
     expect(presence).toHaveBeenCalledTimes(1);
     enabled.unmount();
 
-    act(() => {
+    await settle(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(90_000);
-    });
+    await advance(90_000);
     expect(presence).toHaveBeenCalledTimes(1);
   });
 });

@@ -10,6 +10,7 @@ import type {
   ListOutcome,
   NicknameOutcome,
 } from "../features/devices/devicesPort";
+import type { PresenceOutcome, PresencePort } from "../features/devices/presencePort";
 import type { DoctorOutcome, DiagnosticsPort } from "../features/diagnostics/diagnosticsPort";
 import type {
   AuditOutcome,
@@ -155,6 +156,12 @@ export const tauriDevicesPort: DevicesPort = {
   },
   cancelConnect() {
     return invoke<boolean>("session_cancel_connect");
+  },
+};
+
+export const tauriPresencePort: PresencePort = {
+  presence() {
+    return invoke<PresenceOutcome>("devices_presence");
   },
 };
 

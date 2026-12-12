@@ -70,12 +70,12 @@ function fakeDevicesPort(): DevicesPort {
   };
 }
 
-function fakePresencePort(): PresencePort {
-  return {
-    presence: vi.fn((): Promise<PresenceOutcome> =>
-      Promise.resolve({ outcome: "listed", devices: [] }),
-    ),
-  };
+function fakePresencePort() {
+  const presence = vi.fn((): Promise<PresenceOutcome> =>
+    Promise.resolve({ outcome: "listed", devices: [] }),
+  );
+  const port: PresencePort = { presence };
+  return { port, presence };
 }
 
 function fakeHub() {
@@ -1006,7 +1006,7 @@ describe("App corporate workspace (DT-14)", () => {
 
   it("shows the sign-in card and opens the corporate directory from the rail", async () => {
     const { port } = fakeCorporate(signedOut);
-    const presencePort = fakePresencePort();
+    const presence = fakePresencePort();
     render(
       <App
         port={daemonPort}
@@ -1014,7 +1014,7 @@ describe("App corporate workspace (DT-14)", () => {
         corporate={port}
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
-        presencePort={presencePort}
+        presencePort={presence.port}
         settingsPort={{ get: vi.fn(), apply: vi.fn() }}
         diagnosticsPort={{ run: vi.fn() }}
         auditPort={{ status: vi.fn(), export: vi.fn() }}
@@ -1041,7 +1041,7 @@ describe("App corporate workspace (DT-14)", () => {
     expect(
       await screen.findByText("Your organization hasn't granted you any devices."),
     ).toBeInTheDocument();
-    expect(presencePort.presence).toHaveBeenCalled();
+    expect(presence.presence).toHaveBeenCalled();
   });
 
   it("keeps Devices hidden in corporate without a presence port", () => {

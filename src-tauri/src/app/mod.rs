@@ -38,8 +38,8 @@ mod shell {
         apply_settings, build_config, settings_view, ApplyOutcome, SettingsInput, SettingsView,
     };
     use crate::commands::{
-        cancel_pending, connect_with_code, pair_adb, run_doctor, ConnectOutcome, DoctorOutcome,
-        PairAdbOutcome, PendingConnect,
+        cancel_pending, connect_with_code, device_presence, pair_adb, run_doctor, ConnectOutcome,
+        DoctorOutcome, PairAdbOutcome, PendingConnect, PresenceOutcome,
     };
     use crate::daemon::{
         CorporateFlags, DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace,
@@ -404,6 +404,13 @@ mod shell {
     }
 
     #[tauri::command]
+    async fn devices_presence(
+        state: tauri::State<'_, AppState>,
+    ) -> Result<PresenceOutcome, String> {
+        Ok(device_presence(ready_client(&state), &state.nicknames).await)
+    }
+
+    #[tauri::command]
     async fn session_stop(
         session_id: String,
         state: tauri::State<'_, AppState>,
@@ -515,6 +522,7 @@ mod shell {
                 devices_list,
                 devices_forget,
                 device_set_nickname,
+                devices_presence,
                 adb_status,
                 adb_connect,
                 diagnostics_run,

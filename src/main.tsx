@@ -12,6 +12,7 @@ import {
   tauriDiagnosticsPort,
   tauriPairAdbPort,
   tauriPairPort,
+  tauriPresencePort,
   tauriSessionHubPort,
   tauriSessionPort,
   tauriSettingsPort,
@@ -45,6 +46,7 @@ async function start() {
         sessionPort={tauriSessionPort}
         clipboard={navigator.clipboard}
         devicesPort={tauriDevicesPort}
+        presencePort={tauriPresencePort}
         diagnosticsPort={tauriDiagnosticsPort}
         settingsPort={tauriSettingsPort}
         auditPort={tauriAuditPort}

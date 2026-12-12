@@ -21,6 +21,7 @@ import type { DaemonPort } from "./daemon/status";
 import type { AdbPort } from "./features/adb/adbStatus";
 import { useAdbStatus } from "./features/adb/useAdbStatus";
 import type { DevicesPort } from "./features/devices/devicesPort";
+import type { PresencePort } from "./features/devices/presencePort";
 import type { AuditPort } from "./features/audit/auditPort";
 import type { DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { SettingsPort } from "./features/settings/settingsPort";
@@ -47,6 +48,7 @@ export function App({
   clipboard,
   clock = systemClock,
   devicesPort,
+  presencePort,
   windowPort,
   diagnosticsPort,
   settingsPort,
@@ -63,6 +65,7 @@ export function App({
   clipboard?: { writeText(s: string): Promise<void> };
   clock?: Clock;
   devicesPort?: DevicesPort;
+  presencePort?: PresencePort;
   windowPort?: WindowPort;
   diagnosticsPort?: DiagnosticsPort;
   settingsPort?: SettingsPort;
@@ -98,7 +101,7 @@ export function App({
   const corporateMode = mode === "corporate";
   const org = corporateStatus?.org ?? null;
   const items: Page[] = ["workspace"];
-  if (devicesPort !== undefined && !corporateMode) {
+  if (devicesPort !== undefined && (!corporateMode || presencePort !== undefined)) {
     items.push("devices");
   }
   if (auditPort !== undefined) {
@@ -389,7 +392,14 @@ export function App({
         />
       ) : page === "devices" ? (
         devicesPort !== undefined ? (
-          <DevicesPage port={devicesPort} liveDeviceIds={live.map((session) => session.deviceId)} />
+          <DevicesPage
+            mode={mode}
+            port={devicesPort}
+            presencePort={presencePort}
+            clock={clock}
+            epoch={sessions.epoch}
+            liveDeviceIds={live.map((session) => session.deviceId)}
+          />
         ) : null
       ) : page === "audit" && auditPort !== undefined ? (
         <AuditPage port={auditPort} />

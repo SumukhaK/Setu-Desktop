@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConnectOutcome } from "../pair/pairPort";
@@ -19,10 +19,16 @@ function listed(devices: PresenceRow[]): PresenceOutcome {
 }
 
 function fakePresence(outcomes: PresenceOutcome[]) {
+  const last = outcomes[outcomes.length - 1];
+  if (last === undefined) {
+    throw new Error("fakePresence needs at least one outcome");
+  }
   let index = 0;
-  const presence = vi.fn((): Promise<PresenceOutcome> =>
-    Promise.resolve(outcomes[Math.min(index++, outcomes.length - 1)]),
-  );
+  const presence = vi.fn((): Promise<PresenceOutcome> => {
+    const outcome = outcomes[Math.min(index, outcomes.length - 1)] ?? last;
+    index += 1;
+    return Promise.resolve(outcome);
+  });
   const port: PresencePort = { presence };
   return { port, presence };
 }
@@ -89,7 +95,9 @@ describe("CorporateDirectory", () => {
     renderDirectory(port);
     await screen.findByRole("button", { name: "Lab phone · dev-A · Online · 2 sessions open" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
     expect(
       await screen.findByRole("button", { name: "Lab phone · dev-A · Last seen unknown" }),
     ).toBeInTheDocument();
@@ -134,7 +142,8 @@ describe("CorporateDirectory", () => {
 
   it("opens a corporate detail with nickname and Connect but no Forget", async () => {
     const { port } = fakePresence([listed([online])]);
-    const devicesPort = fakeDevicesPort();
+    const connect = vi.fn((): Promise<ConnectOutcome> => Promise.resolve({ outcome: "not_ready" }));
+    const devicesPort: DevicesPort = { ...fakeDevicesPort(), connect };
     renderDirectory(port, devicesPort);
 
     fireEvent.click(
@@ -147,7 +156,7 @@ describe("CorporateDirectory", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => {
-      expect(devicesPort.connect).toHaveBeenCalledWith("dev-A");
+      expect(connect).toHaveBeenCalledWith("dev-A");
     });
   });
 
