@@ -7,6 +7,7 @@
   "ldflags": "-s -w",
   "digests": {
     "x86_64-pc-windows-msvc": "bf1834c077ed951344efc36aa49fe5760735ef38a43a7120966683f0a068e5ab",
+    "x86_64-pc-windows-gnu": "bf1834c077ed951344efc36aa49fe5760735ef38a43a7120966683f0a068e5ab",
     "x86_64-unknown-linux-gnu": "25318fd0f1303501242aea0f1e7c12d52e9210c2d6eb3497ec0ef5d1a0d0570a",
     "aarch64-unknown-linux-gnu": "ce8a5c072a04acc62fa743af65acf9f6e663d12b01fc7fa495eb9c942261c403",
     "x86_64-apple-darwin": "96dec912d99fc69e498d87aa573e9e99ef9cbfa94e8f922db17612c4b1ab0858",
