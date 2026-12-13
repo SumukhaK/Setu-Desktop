@@ -30,6 +30,10 @@ tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "macros", "
 
 [dev-dependencies]
 tempfile = "3"
+setu_desktop = { path = ".", features = ["test-support"] }
+
+[features]
+test-support = []
 
 [[bin]]
 name = "setu-desktop"
@@ -40,16 +44,19 @@ name = "fake-setu-daemon"
 path = "tests/support/fake_setu_daemon.rs"
 test = false
 doc = false
+required-features = ["test-support"]
 
 [[bin]]
 name = "fake-adb"
 path = "tests/support/fake_adb.rs"
 test = false
 doc = false
+required-features = ["test-support"]
 
 [[bin]]
 name = "fake-idp"
 path = "tests/support/fake_idp.rs"
 test = false
 doc = false
+required-features = ["test-support"]
 
