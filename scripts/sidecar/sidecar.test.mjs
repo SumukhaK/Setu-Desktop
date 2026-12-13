@@ -11,6 +11,7 @@ import { main } from "./build-daemon.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TRIPLES = [
   "x86_64-pc-windows-msvc",
+  "x86_64-pc-windows-gnu",
   "x86_64-unknown-linux-gnu",
   "aarch64-unknown-linux-gnu",
   "x86_64-apple-darwin",
@@ -198,13 +199,47 @@ test("main writes the verified sidecar when bytes and pin match", async () => {
   }
 });
 
-test("daemon-pin.json has a 40-hex commit, tag v1.1.0 and five 64-hex digests", async () => {
+test("daemon-pin.json has a 40-hex commit, tag v1.1.0 and six 64-hex digests", async () => {
   const pinPath = path.join(HERE, "daemon-pin.json");
   const pin = JSON.parse(await readFile(pinPath, "utf8"));
   assert.match(pin.commit, /^[0-9a-f]{40}$/);
   assert.equal(pin.tag, "v1.1.0");
-  assert.equal(Object.keys(pin.digests).length, 5);
+  assert.equal(Object.keys(pin.digests).length, 6);
   for (const digest of Object.values(pin.digests)) {
     assert.match(digest, /^[0-9a-f]{64}$/);
   }
+});
+
+test("the windows-gnu triple builds the same windows/amd64 bytes as msvc", async () => {
+  const pin = JSON.parse(await readFile(path.join(HERE, "daemon-pin.json"), "utf8"));
+  assert.deepEqual(goTargetOf("x86_64-pc-windows-gnu"), goTargetOf("x86_64-pc-windows-msvc"));
+  assert.equal(pin.digests["x86_64-pc-windows-gnu"], pin.digests["x86_64-pc-windows-msvc"]);
+  assert.equal(sidecarFileName("x86_64-pc-windows-gnu"), "setu-daemon-x86_64-pc-windows-gnu.exe");
+});
+
+test("main removes a partial temp file when the go build fails", async () => {
+  const work = await mkdtemp(path.join(tmpdir(), "dt17-"));
+  const outDir = path.join(work, "out");
+  const pinPath = path.join(work, "pin.json");
+  await writeJson(pinPath, {
+    repo: "https://github.com/SumukhaK/Setu",
+    tag: "v1.1.0",
+    commit: PIN_COMMIT,
+    digests: { "x86_64-pc-windows-msvc": "b".repeat(64) },
+  });
+  await assert.rejects(
+    main({
+      pinPath,
+      sdkDir: work,
+      outDir,
+      triple: "x86_64-pc-windows-msvc",
+      git: async () => ({ stdout: PIN_COMMIT + "\n" }),
+      build: async ({ out }) => {
+        await writeFile(out, "partial");
+        throw new Error("go build failed");
+      },
+    }),
+    /go build failed/,
+  );
+  assert.deepEqual(await readdir(outDir), []);
 });

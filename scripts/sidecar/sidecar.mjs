@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 const GO_TARGETS = {
   "x86_64-pc-windows-msvc": { goos: "windows", goarch: "amd64" },
+  // The Go build ignores the Rust ABI, so the GNU host gets the same bytes.
+  "x86_64-pc-windows-gnu": { goos: "windows", goarch: "amd64" },
   "x86_64-unknown-linux-gnu": { goos: "linux", goarch: "amd64" },
   "aarch64-unknown-linux-gnu": { goos: "linux", goarch: "arm64" },
   "x86_64-apple-darwin": { goos: "darwin", goarch: "amd64" },

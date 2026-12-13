@@ -113,7 +113,12 @@ export async function main(input = {}) {
     GOARCH: target.goarch,
   };
   const build = options.build ?? defaultBuild;
-  await build({ cwd: path.join(sdkDir, "core"), args, out: tempPath, env });
+  try {
+    await build({ cwd: path.join(sdkDir, "core"), args, out: tempPath, env });
+  } catch (error) {
+    await fs.promises.rm(tempPath, { force: true });
+    throw error;
+  }
 
   const bytes = await fs.promises.readFile(tempPath);
   const actual = sha256Hex(bytes);
