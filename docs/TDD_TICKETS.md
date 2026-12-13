@@ -33,8 +33,8 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] UK-06 · Upkeep pass: dead code and duplicate writers · Done in [#56](https://github.com/SumukhaK/Setu-Desktop/pull/56)
 - [x] DT-15 · Corporate device directory · Done in [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58)
 - [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
-- [ ] DT-17 · Packaging and daemon sidecar · Prompt issued 2026-12-12 (`docs/prompts/CURRENT_TASK.md`)
-- [ ] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55))
+- [x] DT-17 · Packaging and daemon sidecar · Done in [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63) (reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64))
+- [ ] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Prompt issued 2026-12-13 (`docs/prompts/CURRENT_TASK.md`)
 - [ ] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53))
 - [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 
@@ -293,7 +293,8 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **SDK binding:** `-32014`, `-32015`, `-32016`, `-32017`, `-32018`, `-32025`, `-32026`; `session_expired` and `peer_closed` events.
 
 ### DT-17 · Packaging and daemon sidecar
-- **Prompt issued 2026-12-12.** Verified: v1.1.0 has no daemon release assets, so the sidecar is built from the pinned SDK commit (`921aded…`); the pure-Go build (`CGO_ENABLED=0 GOTOOLCHAIN=go1.24.7 -trimpath -buildvcs=false -ldflags="-s -w"`) is byte-reproducible, so each triple's SHA-256 is pinned. `externalBin` in `tauri.conf.json` would break plain `cargo` gates, so an overlay config is passed only to `tauri build`. A test `.deb` put `setu-daemon` next to `setu-desktop` (no runtime path change needed) but also shipped the three `fake-*` test binaries; `required-features = ["test-support"]` plus a self dev-dependency keeps them out while `cargo test` still builds them.
+- **Done:** [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63), reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64): the maintainer's Windows host is `x86_64-pc-windows-gnu`, missing from the pin, so `npm run bundle` failed there. #64 adds that triple (same windows/amd64 bytes and digest) and removes a partial temp file when `go build` fails. CI proved the pinned digest on a Windows host and the `.deb` contents; the builder's NSIS install started the bundled daemon and reached Ready.
+- **Prompt (2026-12-12).** Verified: v1.1.0 has no daemon release assets, so the sidecar is built from the pinned SDK commit (`921aded…`); the pure-Go build (`CGO_ENABLED=0 GOTOOLCHAIN=go1.24.7 -trimpath -buildvcs=false -ldflags="-s -w"`) is byte-reproducible, so each triple's SHA-256 is pinned. `externalBin` in `tauri.conf.json` would break plain `cargo` gates, so an overlay config is passed only to `tauri build`. A test `.deb` put `setu-daemon` next to `setu-desktop` (no runtime path change needed) but also shipped the three `fake-*` test binaries; `required-features = ["test-support"]` plus a self dev-dependency keeps them out while `cargo test` still builds them.
 - **Files:** `src-tauri/tauri.conf.json` (`bundle.externalBin: ["binaries/setu-daemon"]`), a fetch script that downloads and checksums the `setu-daemon` v1.1.0 release binary per target triple into `src-tauri/binaries/` (not committed), daemon path resolution switched to the sidecar location.
 - **Tests first:** checksum mismatch fails the fetch; the bundled app resolves the sidecar path on each OS (CI matrix or documented manual check).
 - **SDK binding:** none (release assets of `SumukhaK/Setu` v1.1.0).
@@ -408,7 +409,7 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
   - lost while ADB was already attached and never dropped → banner stays;
   - lost, then a `path_up` on another tunnel → no banner (regression);
   - holding text and Dismiss unchanged;
-  - P07 stays green.
+  - P14 stays green.
   - An optional real-daemon e2e (lost then reattach) is welcome if the rejoin window can be shortened; otherwise give manual evidence on the phone.
 - **Out of scope:** auto `adb connect` after a lost, and any SDK change (a "tunnel opened" event would be an SDK ask, §7).
 
