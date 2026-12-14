@@ -1,66 +1,108 @@
-# Builder prompt · BF-01 · Lost banner stays after ADB reattaches
+# Builder prompt · BF-02 · Windows GNU dev build setup and check
 
 You are the builder for one ticket in `SumukhaK/Setu-Desktop`. Do this ticket only, open one PR, then stop.
 
 ## 0. Read first (in this order, nothing else)
 
-1. `docs/CODEBASE_MEMORY.md` (AD-9, AD-10, AD-13).
-2. `docs/TDD_TICKETS.md` §5b "BF-01" and §3 P14.
-3. GitHub issue [#55](https://github.com/SumukhaK/Setu-Desktop/issues/55).
-4. Setu-SDK v1.1.0 `API_SPEC.md` §1.5, the "Path events" paragraph: https://github.com/SumukhaK/Setu/blob/v1.1.0/API_SPEC.md
-5. The code you'll change: `src/features/session/{rejoinMachine.ts,RejoinBanner.tsx}` and their tests. Read `src/features/adb/adbStatus.ts` (`attachmentOf`) and `src/state/sessionStore.ts` (how `path_*` events update `tunnels`).
+1. `docs/TDD_TICKETS.md` §5b "BF-02" (including its "Prompt decision" line).
+2. GitHub issue [#53](https://github.com/SumukhaK/Setu-Desktop/issues/53) (the linker output, root cause and workaround).
+3. `README.md` (the intro, "Build the native core", "Build an installer").
+4. `scripts/sidecar/build-daemon.mjs` and `sidecar.test.mjs`: copy their style (`execFile` with argument arrays, injectable dependencies, `node:test`).
+5. `src-tauri/build.rs` (it already copies `WebView2Loader.dll` for the GNU target) and `package.json`.
 
-**Facts this ticket relies on (traced by the architect on 2026-12-13 against `develop`):**
+**Facts this ticket relies on (checked by the architect on 2026-12-14 against `develop`):**
 
-- An outage longer than the 90 s rejoin window ends tunnel T1 with `path_lost`, and the SDK closes that adb connection. `sessionStore` then records `tunnels[T1] = { state: "lost", at }` and ignores every later event for T1.
-- The reattach is the user's **Connect ADB**: `adb connect` to the same session address. It opens a **new tunnel** T2. The SDK sends path events only for an outage on an existing tunnel ("at most one `path_down` per outage, followed by exactly one `path_up` or `path_lost`"), so T2 sends none.
-- Solo has audit off (DT-13), so no `audit_session_start` arrives for T2 either. The desktop has no event that names T2.
-- `rejoinViewOf` returns `lost` while the newest lost tunnel is newer than the newest `up` tunnel. With no `path_up` ever arriving, the banner never clears. That is issue #55.
-- The only signal the desktop does get is local ADB: the session's `adbAddr` row turns `device` again (`attachmentOf(...) === "attached"`). AD-13 makes that an exact serial match, observed in Rust and never trusted from the UI.
+- On the GNU Rust toolchain (`host: x86_64-pc-windows-gnu`), `npm run tauri dev` fails at the final link unless a full MinGW-w64 (WinLibs) `mingw64\bin` is on `PATH`. rustup's self-contained `ld.exe` resolves first and ships no MinGW runtime libraries. `gates-windows` uses MSVC, so CI never sees this.
+- `gcc -print-file-name=libmingwex.a` prints an **absolute path** when gcc can find the library. It prints the **bare name** `libmingwex.a` when it can't. So the check is: the output is absolute **and** that file exists.
+- The local Tauri CLI is `node_modules/@tauri-apps/cli/tauri.js`. Running it as `process.execPath tauri.js dev` needs no shell and no `npm.cmd`.
+- The GNU link prints a non-fatal `.rsrc merge failure: multiple non-default manifests` warning even when it succeeds.
+- `npm run test:scripts` (`node --test "scripts/**/*.test.mjs"`) already runs in both gates jobs (DT-17). New `*.test.mjs` files under `scripts/` are picked up with no CI change.
+- `README.md` still opens with "Browser wireframes for the Setu desktop companion…", and "Build the native core" still says "It's a plain library for now; the Tauri app shell and the React UI arrive in later tickets." Both are out of date.
 
 ## 1. Goal
 
-The lost banner goes away when local ADB reattaches to that session after the loss, and it stays when nothing has reattached. Every other rejoin behaviour is unchanged: holding at 10 s, a `path_up` clearing it, Dismiss, and the "still attached" suffix.
+A developer on a Windows GNU toolchain without MinGW gets one clear remediation message and exit code 1, not a linker dump. With MinGW set up, either on `PATH` or through `SETU_MINGW_BIN`, the same command starts the app. MSVC, Linux and macOS developers see no difference. The README documents both Windows setups.
 
 Out of scope:
 
-- An automatic `adb connect` after a loss.
-- Any change to `sessionStore` or the Rust core.
-- An SDK "tunnel opened" event. That would be an SDK ask; note it in the PR.
+- A Windows GNU CI job.
+- Moving CI off MSVC.
+- Any Rust, `build.rs` or UI change.
+- A PowerShell script. Node replaces it; the ticket records why.
 
 ## 2. Files (change only these)
 
 ```
-src/features/session/rejoinMachine.ts        rejoinViewOf takes the time ADB was last seen becoming attached
-src/features/session/rejoinMachine.test.ts   new cases
-src/features/session/RejoinBanner.tsx        records when attachment turns "attached" and passes it in
-src/features/session/RejoinBanner.test.tsx   new cases
+scripts/dev/preflight.mjs        pure: host triple + probe results → { ok: true } | { ok: false, remediation }
+scripts/dev/dev.mjs              CLI: rustc -vV, SETU_MINGW_BIN prepend, gcc probes, preflight, then launch tauri dev
+scripts/dev/preflight.test.mjs   node:test: preflight rules + PATH prepend + injected launcher
+package.json                     "dev:desktop": "node scripts/dev/dev.mjs"
+README.md                        intro fix, "Build the native core" fix, new "Windows development" section
 ```
 
 ## 3. Decisions (fixed by the architect; do not reinterpret)
 
-1. **The rule stays pure.** The signature becomes `rejoinViewOf(session, now, dismissed, attachedSince: number | null)`. A lost tunnel is **superseded** when `attachedSince !== null && attachedSince > lost.at`. Superseded lost tunnels never produce the `lost` view.
-2. **It needs a transition.** `attachedSince` is the clock time at which `RejoinBanner` saw the session's attachment change **to** `"attached"` from anything else. It goes back to `null` whenever the attachment is not `"attached"`.
-   - A `device` row that was already present before the loss gives an `attachedSince` that is older than `lost.at`, so it does not hide a fresh loss. adb can briefly keep a stale row after the tunnel dies.
-   - On first render, an attachment that is already `"attached"` counts as seen at mount time. The banner can't know more, and the session is attached now.
-3. **No setState inside an effect, and no ref read during render.** Store the previous attachment alongside `attachedSince` in one `useState` and update both during render when the attachment changes (React's "adjusting state when a prop changes" pattern). `eslint-plugin-react-hooks` v7 must stay clean.
-4. Only the lost view changes. Holding, the "Local ADB is still attached." suffix, a `path_up` clearing it, Dismiss and `nextWakeAt` stay as they are.
-5. **Copy is unchanged.** No new message appears when the banner clears.
+1. **`preflight.mjs` is pure.**
+   - It exports `isWindowsGnu(triple)` (true for `*-pc-windows-gnu` and `*-pc-windows-gnullvm`) and `preflight({ hostTriple, gccPath, mingwexPath, fileExists })`.
+   - It returns `{ ok: true }` for every non-GNU host **without** looking at the probes.
+   - On a GNU host it returns `{ ok: true }` only when `gccPath` is non-null, `mingwexPath` is absolute (`path.win32.isAbsolute`), and `fileExists(mingwexPath)` is true. Otherwise it returns `{ ok: false, remediation }`.
+2. **`withMingwBin(env, platform)`** (also in `preflight.mjs`) returns a **new** env. When `SETU_MINGW_BIN` is set and non-blank, that value goes first on `PATH`, joined with `;` on win32 and `:` elsewhere.
+   - Windows env keys are case-insensitive. Find the existing `Path`/`PATH` key and reuse its exact name.
+   - Never mutate `process.env`.
+3. **The remediation text is fixed.** A test pins every line:
+
+   ```
+   Setu dev: the Rust toolchain is x86_64-pc-windows-gnu, but the MinGW-w64 runtime libraries were not found.
+   Either switch to MSVC (matches CI):
+     1. Install Visual Studio Build Tools with "Desktop development with C++".
+     2. rustup default stable-x86_64-pc-windows-msvc
+   Or finish the GNU setup:
+     1. Install WinLibs MinGW-w64 (UCRT, POSIX threads, SEH): https://winlibs.com/
+     2. Put its mingw64\bin first on PATH, or set SETU_MINGW_BIN to that folder.
+     3. Check: gcc --version, and gcc -print-file-name=libmingwex.a prints a full path.
+   ```
+
+   Use the actual host triple in the first line. Add one more line that names what was missing: `gcc was not found on PATH.` or `gcc could not find libmingwex.a.`
+4. **`dev.mjs` exports `main({ argv, env, platform, probe, launch, fileExists })`.** Every dependency can be injected; the defaults use `execFile` with argument arrays and never a shell string. The steps:
+   1. Get the host from the `host:` line of `rustc -vV`.
+   2. Build `childEnv = withMingwBin(env, platform)`.
+   3. On a GNU host only, probe `gcc -print-file-name=libmingwex.a` with `childEnv`. If gcc is missing or the probe fails, `gccPath = null`.
+   4. Run `preflight`. If it fails, print the remediation to stderr and exit 1.
+   5. Otherwise launch `process.execPath` with `[<repo>/node_modules/@tauri-apps/cli/tauri.js, "dev", ...argv]`, `childEnv` and `stdio: "inherit"`, and exit with the child's code.
+   6. If `rustc` itself is missing, print `Setu dev: rustc was not found. Install Rust from https://rustup.rs/` and exit 1.
+5. **README:**
+   - Rewrite the intro: Setu Desktop is the Tauri v2 desktop app for Windows, macOS and Linux. Keep the existing preview, screens and journeys links.
+   - Fix the "plain library" sentence: the core and the app shell exist.
+   - Add `## Windows development` after "Build the native core". It covers:
+     - **MSVC (recommended, matches CI)**, with the two steps;
+     - **GNU**, with the WinLibs steps and `SETU_MINGW_BIN`;
+     - `npm run dev:desktop` as the checked entry point (`npm run tauri dev` still works for anyone already set up);
+     - the expected `.rsrc merge failure` warning.
+
+   No machine-specific absolute paths.
+6. **`package.json`:** add only `"dev:desktop"`. No new dependencies.
 
 ## 4. TDD: write these tests first, see them fail, then implement
 
-- **`rejoinMachine.test.ts`:**
-  - lost at 1000 with `attachedSince` 2000 → `none`;
-  - lost at 1000 with `attachedSince` 500 → `lost`;
-  - lost at 1000 with `attachedSince` null → `lost`;
-  - a superseded lost tunnel plus another down tunnel past 10 s → `holding`;
-  - every existing case passes unchanged, with `null` added as the fourth argument.
-- **`RejoinBanner.test.tsx`** (fake clock, re-render with new props):
-  - **Issue #55:** lost with ADB `absent`, then advance the clock, then re-render with ADB `device` → no alert.
-  - lost while ADB was already `device` and never dropped → the alert stays.
-  - lost with ADB `device`, then `offline`, then `device` again later → no alert.
-  - lost, then a `path_up` on another tunnel → no alert (regression).
-  - Dismiss and the holding/suffix tests are unchanged.
+`scripts/dev/preflight.test.mjs`:
+
+- **Non-GNU hosts** (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`) → `ok`, even with `gccPath: null`.
+- **GNU host failures:**
+  - `gccPath: null` → not ok, and the text contains `gcc was not found on PATH.`;
+  - `mingwexPath: "libmingwex.a"` (bare) → not ok, and the text contains `gcc could not find libmingwex.a.`;
+  - an absolute path for which `fileExists` returns false → not ok.
+- **GNU host success:** both probes present and the file exists → `ok`.
+- **Remediation text:** the first line names the given triple, and every fixed line from §3.3 is present.
+- **`isWindowsGnu`:** true for `x86_64-pc-windows-gnu` and `aarch64-pc-windows-gnullvm`; false for MSVC and Linux `-gnu`.
+- **`withMingwBin`:**
+  - win32 with `Path` → that key gets the prefix with `;`, and no second `PATH` key appears;
+  - Linux → `:`;
+  - blank or unset `SETU_MINGW_BIN` → the result equals the input;
+  - the input object is not mutated.
+- **`main` with injected fakes:**
+  - GNU host with no gcc → exit 1, `launch` never called, remediation on stderr;
+  - MSVC host → `launch` called once with `tauri.js`, `dev` and the passed-through argv, and gcc is never probed;
+  - missing `rustc` → exit 1 with the rustup message.
 
 ## 5. Gates (all must pass before you push)
 
@@ -71,7 +113,7 @@ npm ci
 npm run typecheck && npm run lint && npm run format:check && npm test && npm run test:scripts && npm run build
 ```
 
-From `src-tauri/` (nothing changes there, but CI runs it):
+From `src-tauri/`:
 
 ```
 cargo fmt --check
@@ -81,31 +123,31 @@ cargo test
 
 All three CI jobs must be green on the PR head. `tests/corporate_commands.rs` has a known intermittent failure (UK-07). If it fails, re-run once and say so in the PR, but never weaken or skip it.
 
-Don't use any of these: `eslint-disable`, `@ts-ignore` / `@ts-expect-error`, `any`, non-null `!`, inline styles.
+Don't use any of these: `eslint-disable`, a shell string in `exec`/`spawn`, or a new npm dependency.
 
-**Manual check** (optional; name the OS and phone, or say why it was skipped):
-1. Pair the phone and press **Connect ADB**.
-2. Stop hosting on the phone for more than 2 minutes, then start it again.
-3. Press **Connect ADB**.
-4. Screenshot the session card without the lost banner.
+**Manual check** (required, on your Windows GNU machine):
+
+1. In a shell **without** WinLibs on `PATH`, run `npm run dev:desktop` and paste the output; it should be the remediation and exit 1.
+2. With `SETU_MINGW_BIN` set to your WinLibs `mingw64\bin`, run it again; the app should start. Paste the first lines and the status strip state.
 
 ## 6. Karpathy pillars (enforced at review)
 
-1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: why ADB attachment is the clearing signal (no event names the new tunnel), why a transition is required, and the mount-time edge case.
-2. **Simplicity first.** One new argument and one piece of state. No new hook file, context or store field.
-3. **Surgical changes.** Touch only §2. Branch from the latest **`develop`** as `bugfix/BF-01-lost-banner-reattach`, with atomic commits:
+1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: why Node and not PowerShell, why the bare-name check, and why non-GNU hosts skip the probe.
+2. **Simplicity first.** One pure module, one CLI, one test file. Each script stays under ~120 lines.
+3. **Surgical changes.** Touch only §2. Branch from the latest **`develop`** as `bugfix/BF-02-windows-gnu-dev`, with atomic commits:
    - `test(desktop): …` red
    - `fix(desktop): …` green
-4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, green gate output and CI links into the PR. List every existing test you changed (only the added argument is expected).
+   - `docs: …` the README
+4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, the green gate output, the CI links and both manual outputs into the PR.
 
 ## 7. PR and hard stop
 
-Open one PR **against `develop`** titled `fix(desktop): BF-01 clear the lost banner after ADB reattaches`, with this body:
+Open one PR **against `develop`** titled `fix(desktop): BF-02 Windows GNU dev preflight and setup docs`, with this body:
 
 ```
-Fixes #55
+Fixes #53
 
-Ticket: BF-01 (docs/TDD_TICKETS.md §5b) · JOURNEYS P14
+Ticket: BF-02 (docs/TDD_TICKETS.md §5b)
 
 ## Assumptions & Trade-offs
 - …
@@ -114,10 +156,10 @@ Ticket: BF-01 (docs/TDD_TICKETS.md §5b) · JOURNEYS P14
 - one line per file
 
 ## Test evidence
-- red, green, CI links, counts, manual check (OS, phone, screenshot) or why it was skipped, changed existing tests
+- red, green, CI links, counts, both manual outputs (no MinGW; SETU_MINGW_BIN set)
 
 ## Out of scope (left for later tickets)
-- auto adb connect after a loss, an SDK tunnel-opened event, BF-02, UK-07
+- a Windows GNU CI job, moving CI off MSVC, UK-07
 ```
 
-Then stop immediately. Don't start BF-02, don't edit `docs/`, and don't merge.
+Then stop immediately. Don't start UK-07, don't edit `docs/`, and don't merge.
