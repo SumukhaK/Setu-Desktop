@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Clock } from "../../state/clock";
 import type { LiveSession } from "../../state/sessionStore";
 import { attachmentOf } from "../adb/adbStatus";
-import type { AdbSnapshot } from "../adb/adbStatus";
+import type { AdbSnapshot, Attachment } from "../adb/adbStatus";
 import { nextWakeAt, rejoinViewOf } from "./rejoinMachine";
 
 export function RejoinBanner({
@@ -17,7 +17,27 @@ export function RejoinBanner({
 }) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [tick, redraw] = useState(0);
-  const view = rejoinViewOf(session, clock.now(), dismissed);
+  const attachment = attachmentOf(session.adbAddr, adb);
+  const [attachmentState, setAttachmentState] = useState<{
+    previous: Attachment;
+    attachedSince: number | null;
+  }>(() => ({
+    previous: attachment,
+    attachedSince: attachment === "attached" ? clock.now() : null,
+  }));
+
+  // React's "adjusting state when a prop changes" pattern: both the previous
+  // attachment and the time it became attached live in one state slot, and a
+  // change is applied during render. No effect, no ref read during render. A
+  // `device` row that was already there before the loss keeps its old time.
+  if (attachmentState.previous !== attachment) {
+    setAttachmentState({
+      previous: attachment,
+      attachedSince: attachment === "attached" ? clock.now() : null,
+    });
+  }
+
+  const view = rejoinViewOf(session, clock.now(), dismissed, attachmentState.attachedSince);
 
   // The only moment the view can change without an event is the 10 s holding
   // boundary. One timeout, cleared whenever the session's tunnels change. The
@@ -41,8 +61,7 @@ export function RejoinBanner({
   }, [session, clock, tick]);
 
   if (view.kind === "holding") {
-    const suffix =
-      attachmentOf(session.adbAddr, adb) === "attached" ? " Local ADB is still attached." : "";
+    const suffix = attachment === "attached" ? " Local ADB is still attached." : "";
     return (
       <p role="status" className="notice warning">
         {`Phone connection interrupted. Setu is holding this session while it reconnects.${suffix}`}
