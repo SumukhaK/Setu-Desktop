@@ -258,6 +258,9 @@ pub struct SignInRequest<'a> {
     pub http: &'a reqwest::Client,
     pub browser: &'a dyn Browser,
     pub flight: &'a SignInFlight,
+    /// A listener the caller already bound for the redirect. Tests pass one to
+    /// remove the probe-then-bind race; production passes `None`.
+    pub listener: Option<std::net::TcpListener>,
 }
 
 /// Authorization Code + PKCE in the system browser, then the org token
@@ -287,12 +290,24 @@ pub async fn sign_in(request: SignInRequest<'_>) -> SignInResult {
     };
 
     // Bind before opening the browser: the redirect URI must match the
-    // registration, so there is no random-port fallback.
-    let listener =
-        match tokio::net::TcpListener::bind(("127.0.0.1", request.profile.redirect_port)).await {
+    // registration, so there is no random-port fallback. A caller that already
+    // bound the port hands its listener over instead.
+    let listener = match request.listener {
+        Some(listener) => match listener
+            .set_nonblocking(true)
+            .and_then(|()| tokio::net::TcpListener::from_std(listener))
+        {
             Ok(listener) => listener,
             Err(_) => return SignInResult::plain(SignInOutcome::PortUnavailable),
-        };
+        },
+        None => {
+            match tokio::net::TcpListener::bind(("127.0.0.1", request.profile.redirect_port)).await
+            {
+                Ok(listener) => listener,
+                Err(_) => return SignInResult::plain(SignInOutcome::PortUnavailable),
+            }
+        }
+    };
     let redirect_uri = format!(
         "http://127.0.0.1:{}/callback",
         request.profile.redirect_port
