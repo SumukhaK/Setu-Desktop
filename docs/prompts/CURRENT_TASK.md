@@ -1,108 +1,89 @@
-# Builder prompt · BF-02 · Windows GNU dev build setup and check
+# Builder prompt · UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 
 You are the builder for one ticket in `SumukhaK/Setu-Desktop`. Do this ticket only, open one PR, then stop.
 
 ## 0. Read first (in this order, nothing else)
 
-1. `docs/TDD_TICKETS.md` §5b "BF-02" (including its "Prompt decision" line).
-2. GitHub issue [#53](https://github.com/SumukhaK/Setu-Desktop/issues/53) (the linker output, root cause and workaround).
-3. `README.md` (the intro, "Build the native core", "Build an installer").
-4. `scripts/sidecar/build-daemon.mjs` and `sidecar.test.mjs`: copy their style (`execFile` with argument arrays, injectable dependencies, `node:test`).
-5. `src-tauri/build.rs` (it already copies `WebView2Loader.dll` for the GNU target) and `package.json`.
+1. `docs/TDD_TICKETS.md` §5a "UK-07" (the flake history and both nit lists).
+2. `docs/CODEBASE_MEMORY.md` AD-6, AD-7 (supervisor, attach record) and AD-10.
+3. `src-tauri/src/daemon/supervisor.rs`: `start_once` (attach path), the run loop that publishes `DaemonState::Ready` and then calls `supervise`, and `supervise` itself.
+4. `src-tauri/tests/support/fake_daemon.rs`: `serve` accepts **one** connection only.
+5. `src-tauri/tests/corporate_commands.rs`: `free_port()`, `stopping_after_an_attached_switch_leaves_the_daemon_reachable`, and the two sign-in tests that call `profile(&idp, free_port())`.
+6. `src-tauri/src/commands/corporate.rs::sign_in` (binds `profile.redirect_port`).
+7. For the nits: `src/app/DevicesPage.tsx`, `src/state/presenceStore.test.ts`, `src-tauri/src/commands/devices.rs` (`device_presence_with_timeout`), `src/features/session/EndedNotice.tsx`, `src/features/pair/pairPort.ts` (`outcomeMessage`), `src-tauri/src/app/mod.rs` (where `CorporateStatus.label` is set).
 
-**Facts this ticket relies on (checked by the architect on 2026-12-14 against `develop`):**
+**Facts this ticket relies on (from the architect's DT-15 and DT-16 reviews, 2026-12-12, against `develop`):**
 
-- On the GNU Rust toolchain (`host: x86_64-pc-windows-gnu`), `npm run tauri dev` fails at the final link unless a full MinGW-w64 (WinLibs) `mingw64\bin` is on `PATH`. rustup's self-contained `ld.exe` resolves first and ships no MinGW runtime libraries. `gates-windows` uses MSVC, so CI never sees this.
-- `gcc -print-file-name=libmingwex.a` prints an **absolute path** when gcc can find the library. It prints the **bare name** `libmingwex.a` when it can't. So the check is: the output is absolute **and** that file exists.
-- The local Tauri CLI is `node_modules/@tauri-apps/cli/tauri.js`. Running it as `process.execPath tauri.js dev` needs no shell and no `npm.cmd`.
-- The GNU link prints a non-fatal `.rsrc merge failure: multiple non-default manifests` warning even when it succeeds.
-- `npm run test:scripts` (`node --test "scripts/**/*.test.mjs"`) already runs in both gates jobs (DT-17). New `*.test.mjs` files under `scripts/` are picked up with no CI change.
-- `README.md` still opens with "Browser wireframes for the Setu desktop companion…", and "Build the native core" still says "It's a plain library for now; the Tauri app shell and the React UI arrive in later tickets." Both are out of date.
+- **Flake A.** `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 runs locally, and only when the file's tests run in parallel. It has never failed alone.
+  - Instrumented run: the FakeDaemon received the attach `auth` and replied, then the attached connection ended at once. The supervisor restarted, and the next attach hit the spent one-connection FakeDaemon (connection refused). The test's `states.wait_for(Ready { attached: true })` then timed out.
+  - Two leads, neither proven:
+    - **(a)** `tokio::sync::watch` keeps only the latest value. If the attached connection dies quickly, `Ready` can be overwritten by `Starting` before the test task polls, so `wait_for` can miss a `Ready` that really happened.
+    - **(b)** Something ends the attached connection right after `auth`: the FakeDaemon `serve` loop, the client's reader task, or a `supervise` branch that treats an empty notification stream as death. Under parallel load, look for a timeout or a dropped handle.
+- **Flake B.** gates-windows once saw a sign-in test return something other than `invalid_token`. `free_port()` binds a port, drops it, and then `sign_in` binds it again, so another test can take it in between. UK-06 changed `free_port()` to hand out ports from a per-process range (20000 + pid % 1000 × 10, wrapping over 2000). That did not measurably lower the rate.
+- **DT-15 nits:**
+  - `DevicesPage` computes the corporate condition twice.
+  - The `presenceStore` "four fields" test cannot fail.
+  - `device_presence_with_timeout` is `pub` only for tests.
+- **DT-16 nits:**
+  - A failed Reconnect renders its `RecoveryPanel` as a second `role="alert"` next to the ended notice instead of inside it.
+  - Solo `outcomeMessage` has copy for corporate-only outcomes, which can never occur in Solo.
+  - `CorporateStatus.label` is set only at startup.
 
 ## 1. Goal
 
-A developer on a Windows GNU toolchain without MinGW gets one clear remediation message and exit code 1, not a linker dump. With MinGW set up, either on `PATH` or through `SETU_MINGW_BIN`, the same command starts the app. MSVC, Linux and macOS developers see no difference. The README documents both Windows setups.
+`tests/corporate_commands.rs` passes reliably in parallel, with each flake root-caused and fixed in the code that is actually wrong, whether that is production or test support. The six review nits are cleaned up with no behaviour change visible to users, except the single alert in the ended notice.
 
 Out of scope:
 
-- A Windows GNU CI job.
-- Moving CI off MSVC.
-- Any Rust, `build.rs` or UI change.
-- A PowerShell script. Node replaces it; the ticket records why.
+- New features.
+- Any change to the SDK contract.
+- Rewriting `FakeDaemon` beyond what the root cause needs.
+- Release work (develop → main).
 
-## 2. Files (change only these)
+## 2. Files (change only these, and only as needed)
 
 ```
-scripts/dev/preflight.mjs        pure: host triple + probe results → { ok: true } | { ok: false, remediation }
-scripts/dev/dev.mjs              CLI: rustc -vV, SETU_MINGW_BIN prepend, gcc probes, preflight, then launch tauri dev
-scripts/dev/preflight.test.mjs   node:test: preflight rules + PATH prepend + injected launcher
-package.json                     "dev:desktop": "node scripts/dev/dev.mjs"
-README.md                        intro fix, "Build the native core" fix, new "Windows development" section
+src-tauri/src/daemon/supervisor.rs           only if the root cause is here
+src-tauri/tests/support/fake_daemon.rs       only if the root cause is here
+src-tauri/tests/corporate_commands.rs        flake B fix; flake A fix only if the test itself is wrong
+src-tauri/src/commands/corporate.rs          only if flake B's fix needs sign_in to accept a pre-bound listener (see §3.2)
+src-tauri/src/commands/devices.rs            device_presence_with_timeout visibility
+src-tauri/tests/device_commands.rs           follow the visibility change
+src/app/DevicesPage.tsx                      compute the corporate condition once
+src/state/presenceStore.test.ts              make the "four fields" test able to fail
+src/features/session/EndedNotice.tsx         RecoveryPanel inside the notice
+src/features/session/EndedNotice.test.tsx    one alert
+src/features/corporate/RecoveryPanel.tsx     only if it needs an `asAlert`/role prop for nesting
 ```
 
 ## 3. Decisions (fixed by the architect; do not reinterpret)
 
-1. **`preflight.mjs` is pure.**
-   - It exports `isWindowsGnu(triple)` (true for `*-pc-windows-gnu` and `*-pc-windows-gnullvm`) and `preflight({ hostTriple, gccPath, mingwexPath, fileExists })`.
-   - It returns `{ ok: true }` for every non-GNU host **without** looking at the probes.
-   - On a GNU host it returns `{ ok: true }` only when `gccPath` is non-null, `mingwexPath` is absolute (`path.win32.isAbsolute`), and `fileExists(mingwexPath)` is true. Otherwise it returns `{ ok: false, remediation }`.
-2. **`withMingwBin(env, platform)`** (also in `preflight.mjs`) returns a **new** env. When `SETU_MINGW_BIN` is set and non-blank, that value goes first on `PATH`, joined with `;` on win32 and `:` elsewhere.
-   - Windows env keys are case-insensitive. Find the existing `Path`/`PATH` key and reuse its exact name.
-   - Never mutate `process.env`.
-3. **The remediation text is fixed.** A test pins every line:
-
-   ```
-   Setu dev: the Rust toolchain is x86_64-pc-windows-gnu, but the MinGW-w64 runtime libraries were not found.
-   Either switch to MSVC (matches CI):
-     1. Install Visual Studio Build Tools with "Desktop development with C++".
-     2. rustup default stable-x86_64-pc-windows-msvc
-   Or finish the GNU setup:
-     1. Install WinLibs MinGW-w64 (UCRT, POSIX threads, SEH): https://winlibs.com/
-     2. Put its mingw64\bin first on PATH, or set SETU_MINGW_BIN to that folder.
-     3. Check: gcc --version, and gcc -print-file-name=libmingwex.a prints a full path.
-   ```
-
-   Use the actual host triple in the first line. Add one more line that names what was missing: `gcc was not found on PATH.` or `gcc could not find libmingwex.a.`
-4. **`dev.mjs` exports `main({ argv, env, platform, probe, launch, fileExists })`.** Every dependency can be injected; the defaults use `execFile` with argument arrays and never a shell string. The steps:
-   1. Get the host from the `host:` line of `rustc -vV`.
-   2. Build `childEnv = withMingwBin(env, platform)`.
-   3. On a GNU host only, probe `gcc -print-file-name=libmingwex.a` with `childEnv`. If gcc is missing or the probe fails, `gccPath = null`.
-   4. Run `preflight`. If it fails, print the remediation to stderr and exit 1.
-   5. Otherwise launch `process.execPath` with `[<repo>/node_modules/@tauri-apps/cli/tauri.js, "dev", ...argv]`, `childEnv` and `stdio: "inherit"`, and exit with the child's code.
-   6. If `rustc` itself is missing, print `Setu dev: rustc was not found. Install Rust from https://rustup.rs/` and exit 1.
-5. **README:**
-   - Rewrite the intro: Setu Desktop is the Tauri v2 desktop app for Windows, macOS and Linux. Keep the existing preview, screens and journeys links.
-   - Fix the "plain library" sentence: the core and the app shell exist.
-   - Add `## Windows development` after "Build the native core". It covers:
-     - **MSVC (recommended, matches CI)**, with the two steps;
-     - **GNU**, with the WinLibs steps and `SETU_MINGW_BIN`;
-     - `npm run dev:desktop` as the checked entry point (`npm run tauri dev` still works for anyone already set up);
-     - the expected `.rsrc merge failure` warning.
-
-   No machine-specific absolute paths.
-6. **`package.json`:** add only `"dev:desktop"`. No new dependencies.
+1. **Flake A: root cause first.**
+   - Reproduce it with a stress loop and record the baseline failure count in the PR:
+     - Linux/macOS: `for i in $(seq 1 40); do cargo test -q --test corporate_commands -- --test-threads=16 || echo FAIL $i; done`
+     - Windows: the PowerShell equivalent.
+   - Then add temporary tracing (removed before the PR) and find which of lead (a) or (b), or something else, is true.
+   - The fix must be in the component that is wrong:
+     - **If (a)** — `Ready` really was published and the test missed it — the test must observe the state history: for example, collect states from `subscribe()` in a task into a `Vec`. Do not add sleeps, and do not loosen the assertion. Production code is not changed.
+     - **If (b)** — the connection really ends — fix whatever ends it. If that is production code (`supervise` or the RPC client), add a unit or integration test that reproduces it deterministically.
+   - After the fix, the same loop must show **0 failures in 40 runs**. Paste both counts.
+2. **Flake B: remove the race; don't just lower its odds.**
+   - The preferred fix is a test-only change. The test binds `127.0.0.1:0`, keeps the listener, and hands it to `sign_in`. That needs a small seam: `SignInRequest` takes an optional pre-bound `std::net::TcpListener` used instead of binding `redirect_port`. Production passes `None`, and the redirect URI still uses the profile's port.
+   - If that seam turns out more invasive than ~20 lines, stop and explain in the PR instead.
+   - `free_port()` is then deleted.
+3. **Never** add `#[ignore]`, retries, longer timeouts as a fix, `--test-threads=1` in CI, or a `serial` crate.
+4. **Nits:**
+   - `DevicesPage` computes `corporate` once and reuses it.
+   - The "four fields" test must fail if a fifth field (for example `transport`) leaks through. Assert the exact key set of each row.
+   - `device_presence_with_timeout` becomes `pub(crate)` with a `#[cfg(test)]` unit test in `devices.rs`, or tests call `device_presence` with a short injected timeout. Pick whichever needs no `#[allow]`.
+   - `EndedNotice` renders the reconnect `RecoveryPanel` **inside** its own `role="alert"` container, with no nested alert role. The test asserts exactly one `alert` and that the SSO button is still there.
+   - Leave the Solo copy for corporate-only outcomes as it is. It is harmless, and deleting it would break type exhaustiveness. Leave the startup-only `label` as well; a later Settings ticket owns it. Record both as "won't fix" in the PR.
 
 ## 4. TDD: write these tests first, see them fail, then implement
 
-`scripts/dev/preflight.test.mjs`:
-
-- **Non-GNU hosts** (`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`) → `ok`, even with `gccPath: null`.
-- **GNU host failures:**
-  - `gccPath: null` → not ok, and the text contains `gcc was not found on PATH.`;
-  - `mingwexPath: "libmingwex.a"` (bare) → not ok, and the text contains `gcc could not find libmingwex.a.`;
-  - an absolute path for which `fileExists` returns false → not ok.
-- **GNU host success:** both probes present and the file exists → `ok`.
-- **Remediation text:** the first line names the given triple, and every fixed line from §3.3 is present.
-- **`isWindowsGnu`:** true for `x86_64-pc-windows-gnu` and `aarch64-pc-windows-gnullvm`; false for MSVC and Linux `-gnu`.
-- **`withMingwBin`:**
-  - win32 with `Path` → that key gets the prefix with `;`, and no second `PATH` key appears;
-  - Linux → `:`;
-  - blank or unset `SETU_MINGW_BIN` → the result equals the input;
-  - the input object is not mutated.
-- **`main` with injected fakes:**
-  - GNU host with no gcc → exit 1, `launch` never called, remediation on stderr;
-  - MSVC host → `launch` called once with `tauri.js`, `dev` and the passed-through argv, and gcc is never probed;
-  - missing `rustc` → exit 1 with the rustup message.
+- **Flake A:** the stress-loop baseline is the red evidence. For lead (b), also add a deterministic reproduction test that fails before the fix.
+- **Flake B:** the sign-in tests use the pre-bound listener. A test asserts that the redirect URI still carries the profile's port when a listener is passed.
+- **Nits:** the stricter presence test (red if you add a `transport` key to the fake row), and the `EndedNotice` single-alert test (red against today's sibling alert).
 
 ## 5. Gates (all must pass before you push)
 
@@ -121,33 +102,30 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-All three CI jobs must be green on the PR head. `tests/corporate_commands.rs` has a known intermittent failure (UK-07). If it fails, re-run once and say so in the PR, but never weaken or skip it.
+Also run the §3.1 stress loop: 40 runs, 0 failures, on your machine. All three CI jobs must be green on the PR head **without a re-run**.
 
-Don't use any of these: `eslint-disable`, a shell string in `exec`/`spawn`, or a new npm dependency.
-
-**Manual check** (required, on your Windows GNU machine):
-
-1. In a shell **without** WinLibs on `PATH`, run `npm run dev:desktop` and paste the output; it should be the remediation and exit 1.
-2. With `SETU_MINGW_BIN` set to your WinLibs `mingw64\bin`, run it again; the app should start. Paste the first lines and the status strip state.
+Don't use any of these: `#[allow(...)]`, `unwrap()` outside tests, `eslint-disable`, `@ts-ignore` / `@ts-expect-error`, `any`, non-null `!`, inline styles, sleeps as synchronisation.
 
 ## 6. Karpathy pillars (enforced at review)
 
-1. **Think before coding.** The PR opens with `## Assumptions & Trade-offs`: why Node and not PowerShell, why the bare-name check, and why non-GNU hosts skip the probe.
-2. **Simplicity first.** One pure module, one CLI, one test file. Each script stays under ~120 lines.
-3. **Surgical changes.** Touch only §2. Branch from the latest **`develop`** as `bugfix/BF-02-windows-gnu-dev`, with atomic commits:
+1. **Think before coding.** The PR opens with `## Root causes`, one paragraph per flake: what actually happened, how you proved it, and why the fix addresses that cause and not the symptom. Then `## Assumptions & Trade-offs`.
+2. **Simplicity first.** The smallest change at the real cause. No new test framework or crates.
+3. **Surgical changes.** Touch only §2. Branch from the latest **`develop`** as `upkeep/UK-07-flaky-corporate-tests`, with atomic commits:
    - `test(desktop): …` red
    - `fix(desktop): …` green
-   - `docs: …` the README
-4. **Goal-driven TDD.** Commit the failing tests first. Paste the red excerpt, the green gate output, the CI links and both manual outputs into the PR.
+   - `refactor(desktop): …` for the nits
+4. **Goal-driven TDD.** Paste the stress-loop counts before and after, the red excerpts, the green gate output and the CI links.
 
 ## 7. PR and hard stop
 
-Open one PR **against `develop`** titled `fix(desktop): BF-02 Windows GNU dev preflight and setup docs`, with this body:
+Open one PR **against `develop`** titled `fix(desktop): UK-07 flaky corporate tests and review nits`, with this body:
 
 ```
-Fixes #53
+Ticket: UK-07 (docs/TDD_TICKETS.md §5a)
 
-Ticket: BF-02 (docs/TDD_TICKETS.md §5b)
+## Root causes
+- Flake A: …
+- Flake B: …
 
 ## Assumptions & Trade-offs
 - …
@@ -156,10 +134,10 @@ Ticket: BF-02 (docs/TDD_TICKETS.md §5b)
 - one line per file
 
 ## Test evidence
-- red, green, CI links, counts, both manual outputs (no MinGW; SETU_MINGW_BIN set)
+- stress loop before/after (OS, counts), red, green, CI links, won't-fix nits with reasons
 
 ## Out of scope (left for later tickets)
-- a Windows GNU CI job, moving CI off MSVC, UK-07
+- corporate label refresh after Settings changes, release develop → main
 ```
 
-Then stop immediately. Don't start UK-07, don't edit `docs/`, and don't merge.
+Then stop immediately. Don't start another ticket, don't edit `docs/`, and don't merge.
