@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:desktop": "node scripts/dev/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
