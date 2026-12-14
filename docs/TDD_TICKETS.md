@@ -34,8 +34,8 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-15 · Corporate device directory · Done in [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58)
 - [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
 - [x] DT-17 · Packaging and daemon sidecar · Done in [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63) (reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64))
-- [ ] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Prompt issued 2026-12-13 (`docs/prompts/CURRENT_TASK.md`)
-- [ ] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53))
+- [x] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Done in [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66)
+- [ ] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Prompt issued 2026-12-14 (`docs/prompts/CURRENT_TASK.md`)
 - [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits
 
 ---
@@ -392,6 +392,7 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. Each PR closes its issue (`Fixes #N` in the body).
 
 ### BF-01 · Lost banner stays after ADB reattaches
+- **Done:** [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66), no review round. `rejoinViewOf(..., attachedSince)` skips a lost tunnel once ADB turns attached after the loss; `RejoinBanner` tracks the transition with render-time state. Known limit: if ADB drops again, the old lost tunnel can show until the next attach (a clean fix needs an SDK tunnel-opened event, §7). Issue #55 closes when `develop` reaches `main`.
 - **Issue:** [#55](https://github.com/SumukhaK/Setu-Desktop/issues/55). Steps: POCO F1, Android 10, local relay. Stop hosting on the phone for a few minutes, then start it again. The desktop session stays live, Local ADB shows attached and `adb shell` works through the tunnel, but the session card still says "The phone is unreachable. ADB will need to reattach when it's back."
 - **Root cause (traced in code; the builder confirms it with the test below before the fix):**
   - An outage longer than the 90 s rejoin window ends tunnel T1 with `path_lost` and closes that adb connection (API_SPEC §1.5).
@@ -425,18 +426,10 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
      - MSVC is recommended and matches CI: VS Build Tools "Desktop development with C++", then `rustup default stable-x86_64-pc-windows-msvc`.
      - The GNU alternative: WinLibs UCRT/POSIX/SEH, `mingw64\bin` on `PATH`, then check with `gcc --version` and `where ld`.
      - The non-fatal `.rsrc merge failure: multiple non-default manifests` warning is expected on GNU.
-  2. Add `scripts/dev.ps1` plus `"dev:desktop": "powershell -NoProfile -File scripts/dev.ps1"`:
-     - read the `host:` line of `rustc -vV`;
-     - on `*-windows-gnu`, prepend `SETU_MINGW_BIN` to `PATH` for the child process if set;
-     - then require `gcc` on `PATH` and check that `gcc -print-file-name=libmingwex.a` resolves to an existing file;
-     - if not, print the exact WinLibs steps and exit 1;
-     - otherwise, and on any non-GNU host, run `npm run tauri dev`.
-  3. Fix the README intro, which still says "Browser wireframes".
-- **Files:** `README.md`, `scripts/dev.ps1`, `package.json`.
-- **Tests first:**
-  - A Pester-free check is enough: run the script's detection function from a `node:test` (via `powershell -File` with a `-CheckOnly` switch). It must exit 1 with the remediation text when `PATH` has no MinGW, and exit 0 on an MSVC host.
-  - Run that in `gates-windows`. This shares the `test:scripts` hook DT-17 adds; if BF-02 lands first, add the hook here.
-  - Manual: a fresh GNU shell without MinGW gets the message instead of the linker dump.
+  2. **Prompt decision (2026-12-14):** a Node launcher replaces the suggested `scripts/dev.ps1`, so the check is testable on both CI runners with the existing `test:scripts` hook (DT-17) and needs no PowerShell. Add `scripts/dev/preflight.mjs` (pure: `(hostTriple, gccPath, mingwexPath) → ok | {remediation}`) and `scripts/dev/dev.mjs` (probes `rustc -vV`, prepends `SETU_MINGW_BIN` on `*-windows-gnu`, runs the preflight, then launches the local Tauri CLI `dev`), with `"dev:desktop": "node scripts/dev/dev.mjs"`. On GNU, `gcc -print-file-name=libmingwex.a` prints the bare name when the library is missing (checked on a Linux gcc), so "resolves" means an absolute path that exists.
+  3. Fix the README intro, which still says "Browser wireframes", and the "plain library for now" line in "Build the native core".
+- **Files:** `README.md`, `scripts/dev/{preflight.mjs,dev.mjs,preflight.test.mjs}`, `package.json`.
+- **Tests first:** `node:test` cases for the preflight (MSVC/Linux/macOS hosts → ok with no gcc probe; GNU with no gcc, with gcc but a bare `libmingwex.a`, or with a missing path → the remediation text; GNU with both → ok) and for the `SETU_MINGW_BIN` PATH prepend. Manual: a fresh GNU shell without MinGW prints the remediation instead of the linker dump; with WinLibs, the app starts.
 - **Out of scope:** a Windows GNU CI job; switching CI off MSVC.
 
 ## 6. Setu-mobile tickets (in order)
