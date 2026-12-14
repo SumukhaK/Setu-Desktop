@@ -832,6 +832,55 @@ async fn stopping_after_an_attached_switch_leaves_the_daemon_reachable() {
     assert_eq!(probe["public_key"], "STILL-ALIVE");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_published_before_a_subscriber_is_kept() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply_with("auth", json!({ "ok": true }));
+    let app_data = tempfile::tempdir().expect("app data");
+    let state = Workspace::Solo.state_dir(app_data.path());
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::write(state.join("daemon.token"), "ipc-token").expect("token");
+    write_attach_record(
+        &state,
+        &AttachRecord {
+            listen: daemon.addr(),
+            pid: 4321,
+            version: "1.1.0".into(),
+        },
+    )
+    .expect("record");
+
+    let config = DaemonConfig {
+        daemon_path: PathBuf::from("setu-daemon"),
+        relay: "127.0.0.1:7000".into(),
+        label: None,
+        adb_path: None,
+        relay_pin: None,
+        proxy: None,
+        corporate: None,
+    };
+    let supervisor = Supervisor::start(
+        Workspace::Solo,
+        app_data.path().to_path_buf(),
+        config,
+        SupervisorOptions {
+            ready_timeout: Duration::from_secs(5),
+            backoff_base: Duration::from_millis(20),
+            backoff_max: Duration::from_millis(60),
+        },
+    );
+    // Deliberately no subscriber yet: the supervisor publishes Ready (and then
+    // Stopped on stop) with zero receivers, the window the parallel flake hit.
+    daemon.wait_for_requests(1).await;
+    supervisor.stop().await;
+
+    let states = supervisor.subscribe();
+    assert!(
+        matches!(*states.borrow(), DaemonState::Stopped),
+        "the supervisor dropped a state published with no subscribers"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Status and rotation.
 // ---------------------------------------------------------------------------
