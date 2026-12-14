@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { isWindowsGnu, preflight, withMingwBin } from "./preflight.mjs";
 import { main } from "./dev.mjs";
@@ -204,4 +206,23 @@ test("main stops with the rustup message when rustc is missing", async (t) => {
     stderr(),
     /Setu dev: rustc was not found\. Install Rust from https:\/\/rustup\.rs\//,
   );
+});
+
+test("main's default file check rejects a libmingwex.a path that does not exist", async (t) => {
+  const stderr = captureStderr(t);
+  let launched = false;
+  const missing = path.join(tmpdir(), "setu-bf02-missing", "libmingwex.a");
+  const code = await main({
+    argv: [],
+    env: {},
+    platform: "win32",
+    probe: async (file) => (file === "rustc" ? "host: x86_64-pc-windows-gnu\n" : `${missing}\n`),
+    launch: async () => {
+      launched = true;
+      return 0;
+    },
+  });
+  assert.equal(code, 1);
+  assert.equal(launched, false);
+  assert.match(stderr(), /gcc could not find libmingwex\.a\./);
 });
