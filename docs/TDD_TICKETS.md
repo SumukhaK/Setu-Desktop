@@ -35,8 +35,8 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
 - [x] DT-17 · Packaging and daemon sidecar · Done in [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63) (reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64))
 - [x] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Done in [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66)
-- [ ] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Prompt issued 2026-12-14 (`docs/prompts/CURRENT_TASK.md`)
-- [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits
+- [x] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Done in [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68) (reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69))
+- [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits · Prompt issued 2026-12-14 (`docs/prompts/CURRENT_TASK.md`)
 
 ---
 
@@ -383,6 +383,7 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 - **Test fix:** `tests/corporate_commands.rs` `free_port()` released its `:0` port before `sign_in` bound it, so a parallel test could take it (failed gates-windows once). It now hands out distinct ports below every OS ephemeral range.
 
 ### UK-07 · Flaky corporate tests and DT-15/DT-16 nits
+- **Prompt issued 2026-12-14.** Root-cause first with a 40-run parallel stress loop (0 failures required after the fix). Leads for flake A: `watch` coalescing can hide a short-lived `Ready`, or something ends the attached connection right after `auth`. Flake B is removed by handing `sign_in` a pre-bound test listener (then `free_port()` goes). Nits: fix four; leave the Solo corporate copy and the startup-only label as won't-fix.
 - **Found in the DT-15 review (2026-12-12), present on `develop` before DT-15:** `tests/corporate_commands.rs` `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 local runs and only when run in parallel. Instrumented: the FakeDaemon receives the attach `auth`, then the attached connection ends at once, the supervisor restarts (attach then sees a closed one-connection FakeDaemon) and the watch never shows `Ready { attached: true }`. Root-cause the early connection end (FakeDaemon or supervisor) before changing the test. Also seen once on gates-windows: a sign-in test returned something other than `invalid_token`, likely the `free_port()` release-then-bind race (a UK-06 attempt to fix it with a fixed port range did not lower the rate and stays in place).
 - **DT-15 nits:** `DevicesPage` computes the corporate condition twice; the `presenceStore` "four fields" test cannot fail; `device_presence_with_timeout` is public only for tests.
 - **DT-16 nits:** a failed Reconnect renders its `RecoveryPanel` as a second `role="alert"` beside the ended notice instead of inside it; Solo `outcomeMessage` gained copy for the corporate-only outcomes (unreachable in Solo, harmless); `CorporateStatus.label` is set only at startup, so a label saved in Settings shows after the restart that applies it.
@@ -415,6 +416,7 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Out of scope:** auto `adb connect` after a lost, and any SDK change (a "tunnel opened" event would be an SDK ask, §7).
 
 ### BF-02 · Windows GNU dev build setup and check
+- **Done:** [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68), reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69): `dev.mjs` defaulted `fileExists` to an async function while `preflight` is synchronous, so the existence check could never fail; #69 uses `fs.existsSync` and tests the real default. Builder ran both manual checks on a Windows GNU machine (remediation without MinGW; app starts with `SETU_MINGW_BIN`). Issue #53 closes when `develop` reaches `main`.
 - **Issue:** [#53](https://github.com/SumukhaK/Setu-Desktop/issues/53).
   - Setup: Windows 10 with the GNU Rust toolchain (`x86_64-pc-windows-gnu`).
   - Failure: `npm run tauri dev` fails at the final link (`cannot find -lmingwex`, `-lgcc`, `crtend.o`, …). rustup's self-contained `ld.exe` resolves first and has no MinGW runtime libraries.
