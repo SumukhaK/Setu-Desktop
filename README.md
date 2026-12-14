@@ -1,6 +1,6 @@
 # Setu Desktop
 
-Browser wireframes for the Setu desktop companion on Windows, macOS, and Linux. The selected design combines the Relay workspace layout with the Signal status strip. The strip keeps the authenticated local listener, local ADB attachment, and observed transport separate.
+Setu Desktop is the Tauri v2 desktop app for Windows, macOS and Linux. It pairs with the Setu phone app, carries ADB through the encrypted relay, and shows the live session's transport and connection state.
 
 [Current workspace preview](docs/previews/current.png) · [Screen inventory and wireframes](docs/SCREENS.md) · [Canonical journeys and TDD acceptance tests](docs/JOURNEYS.md)
 
@@ -35,7 +35,7 @@ The wireframe uses fixtures. The canonical journeys specify which actions map di
 
 ## Build the native core
 
-The Rust native core lives in `src-tauri/`. It's a plain library for now; the Tauri app shell and the React UI arrive in later tickets. You need a stable Rust toolchain.
+The Rust native core and the Tauri app shell live in `src-tauri/`; the React UI lives in `src/`. You need a stable Rust toolchain.
 
 ```sh
 cd src-tauri
@@ -45,6 +45,25 @@ cargo test
 ```
 
 For the device-lab-only Android 11+ debugger pairing UI, build and run with `VITE_SETU_ADB_PAIR=1 npm run tauri dev`.
+
+## Windows development
+
+MSVC is the recommended toolchain and matches CI. Install Visual Studio Build Tools with **Desktop development with C++**, then switch the default toolchain:
+
+```sh
+rustup default stable-x86_64-pc-windows-msvc
+```
+
+The GNU toolchain also works. Install WinLibs MinGW-w64 (UCRT, POSIX threads, SEH) from https://winlibs.com/ and put its `mingw64\bin` first on `PATH`, or set `SETU_MINGW_BIN` to that folder. Check the setup with:
+
+```sh
+gcc --version
+where ld
+```
+
+Use `npm run dev:desktop` to start the app. It reads the Rust host, and on a GNU host it checks that `gcc -print-file-name=libmingwex.a` resolves to an existing file. When the MinGW runtime is missing, it prints setup instructions and exits 1 instead of failing later with a linker dump. With MSVC it starts Tauri directly. `npm run tauri dev` still works when your setup is already correct.
+
+On GNU, the build may print `.rsrc merge failure: multiple non-default manifests`. That warning is expected and harmless; the build continues.
 
 ## Real-daemon smoke test
 
