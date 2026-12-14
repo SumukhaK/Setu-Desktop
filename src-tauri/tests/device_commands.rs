@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use setu_desktop::commands::devices::{
-    device_presence, device_presence_with_timeout, forget_device, list_devices, set_nickname,
-    DeviceRow, ForgetOutcome, ListOutcome, NicknameOutcome, PresenceOutcome, PresenceRow,
+    device_presence, forget_device, list_devices, set_nickname, DeviceRow, ForgetOutcome,
+    ListOutcome, NicknameOutcome, PresenceOutcome, PresenceRow,
 };
 use setu_desktop::commands::session::connect_with_device;
 use setu_desktop::commands::{ConnectOutcome, PendingConnect};
@@ -437,22 +437,6 @@ async fn presence_maps_corporate_errors_without_crossing_error_text() {
     assert_eq!(
         device_presence(None, &store).await,
         PresenceOutcome::NotReady
-    );
-}
-
-#[tokio::test]
-async fn presence_times_out_through_the_short_test_seam() {
-    let (fake, client) = connect_fake().await;
-    fake.reply_delayed(
-        "devices.presence",
-        json!({ "devices": [] }),
-        Duration::from_millis(200),
-    );
-    let dir = tempdir().unwrap();
-    let store = store(&dir);
-    assert_eq!(
-        device_presence_with_timeout(Some(client), &store, Duration::from_millis(20)).await,
-        PresenceOutcome::TimedOut
     );
 }
 

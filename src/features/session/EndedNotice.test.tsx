@@ -154,6 +154,7 @@ describe("EndedNotice", () => {
       expect(
         screen.getByText("Your corporate session expired. Sign in via SSO to resume."),
       ).toBeInTheDocument();
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
       fireEvent.click(screen.getByRole("button", { name: "Sign in via SSO" }));
       expect(onSignIn).toHaveBeenCalledTimes(1);
 

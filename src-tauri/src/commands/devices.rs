@@ -128,8 +128,8 @@ pub async fn device_presence(client: Option<RpcClient>, store: &NicknameStore) -
     device_presence_with_timeout(client, store, PRESENCE_TIMEOUT).await
 }
 
-/// The timeout is a parameter so integration tests never wait 10 s.
-pub async fn device_presence_with_timeout(
+/// The timeout is a parameter so tests never wait 10 s.
+pub(crate) async fn device_presence_with_timeout(
     client: Option<RpcClient>,
     store: &NicknameStore,
     limit: Duration,
@@ -195,5 +195,33 @@ pub fn set_nickname(store: &NicknameStore, device_id: &str, raw: &str) -> Nickna
     match store.set(device_id, nickname.as_deref()) {
         Ok(()) => NicknameOutcome::Saved { nickname },
         Err(_) => NicknameOutcome::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+    use std::time::Duration;
+
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_daemon_that_never_answers_presence_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.expect("accept");
+            pending::<()>().await;
+        });
+        let (client, _notifications) = RpcClient::connect(addr).await.expect("client");
+        let dir = tempfile::tempdir().expect("dir");
+        let store = NicknameStore::new(dir.path());
+        assert_eq!(
+            device_presence_with_timeout(Some(client), &store, Duration::from_millis(20)).await,
+            PresenceOutcome::TimedOut
+        );
+        server.abort();
     }
 }

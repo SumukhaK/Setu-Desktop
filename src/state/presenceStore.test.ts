@@ -64,10 +64,13 @@ describe("presenceStore", () => {
     expect(availabilityOf(state, revoked, 0)).toBe("offline");
   });
 
-  it("models only the four fields the native bridge forwards", () => {
+  it("forwards only the four fields the native bridge forwards", () => {
     // `connected_at` is deliberately absent: the Rust command drops it (P08),
     // and `transport` is the phone-to-relay path, not the session path (P09).
-    const keys: Array<keyof PresenceRow> = ["device_id", "online", "sessions", "nickname"];
-    expect(keys).toHaveLength(4);
+    const expected = ["device_id", "nickname", "online", "sessions"];
+    const state = reducePresence(initialPresenceState, listed([online, offline]), 1_000);
+    for (const row of state.rows) {
+      expect(Object.keys(row).sort()).toEqual(expected);
+    }
   });
 });

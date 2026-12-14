@@ -35,7 +35,7 @@ export function DevicesPage({
           </p>
         </div>
       </header>
-      {mode === "corporate" && presencePort !== undefined ? (
+      {corporate ? (
         <CorporateDirectory
           presencePort={presencePort}
           devicesPort={port}
