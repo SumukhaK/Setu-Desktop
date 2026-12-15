@@ -263,6 +263,7 @@ mod shell {
             http: &http,
             browser: &SystemBrowser,
             flight: &state.sign_in_flight,
+            listener: None,
         })
         .await;
 

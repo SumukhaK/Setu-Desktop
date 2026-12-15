@@ -74,32 +74,32 @@ export function EndedNotice({
   };
 
   return (
-    <>
-      <div role="alert" className="notice warning">
-        <div>
-          <p>{sentence}</p>
-        </div>
-        {canReconnect && ended.deviceId !== null && (
-          <button
-            type="button"
-            className="button primary"
-            disabled={pending}
-            onClick={handleReconnect}
-          >
-            {pending ? "Reconnecting…" : "Reconnect"}
-          </button>
+    <div role="alert" className="notice warning">
+      <div>
+        <p>{sentence}</p>
+        {recovery !== null && (
+          <RecoveryPanel recovery={recovery} onSignIn={onSignIn} asAlert={false} />
         )}
+      </div>
+      {canReconnect && ended.deviceId !== null && (
         <button
           type="button"
-          className="button quiet"
-          onClick={() => {
-            onDismiss(ended.sessionId);
-          }}
+          className="button primary"
+          disabled={pending}
+          onClick={handleReconnect}
         >
-          Dismiss
+          {pending ? "Reconnecting…" : "Reconnect"}
         </button>
-      </div>
-      {recovery !== null && <RecoveryPanel recovery={recovery} onSignIn={onSignIn} />}
-    </>
+      )}
+      <button
+        type="button"
+        className="button quiet"
+        onClick={() => {
+          onDismiss(ended.sessionId);
+        }}
+      >
+        Dismiss
+      </button>
+    </div>
   );
 }

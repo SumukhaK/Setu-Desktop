@@ -453,11 +453,11 @@ async fn supervise(
             }
             match control {
                 Control::Stop => {
-                    let _ = state_tx.send(DaemonState::Stopped);
+                    let _ = state_tx.send_replace(DaemonState::Stopped);
                     SuperviseOutcome::Stopped
                 }
                 Control::Restart(config) => {
-                    let _ = state_tx.send(DaemonState::Starting);
+                    let _ = state_tx.send_replace(DaemonState::Starting);
                     SuperviseOutcome::Restart(config)
                 }
             }
@@ -507,12 +507,12 @@ async fn run(
     let mut reason = String::from("the daemon never became ready");
     loop {
         if attempt >= MAX_CONSECUTIVE_FAILURES {
-            let _ = state_tx.send(DaemonState::Failed { reason });
+            let _ = state_tx.send_replace(DaemonState::Failed { reason });
             return;
         }
         if attempt > 0 {
             let retry_in = restart_delay(attempt, options.backoff_base, options.backoff_max);
-            let _ = state_tx.send(DaemonState::Restarting { attempt, retry_in });
+            let _ = state_tx.send_replace(DaemonState::Restarting { attempt, retry_in });
             let mut restarted = false;
             tokio::select! {
                 control = control_signal(&mut control_rx) => match control {
@@ -520,7 +520,7 @@ async fn run(
                         if owns_record {
                             remove_attach_record(&state_dir);
                         }
-                        let _ = state_tx.send(DaemonState::Stopped);
+                        let _ = state_tx.send_replace(DaemonState::Stopped);
                         return;
                     }
                     Control::Restart(next) => {
@@ -532,7 +532,7 @@ async fn run(
                 _ = tokio::time::sleep(retry_in) => {}
             }
             if restarted {
-                let _ = state_tx.send(DaemonState::Starting);
+                let _ = state_tx.send_replace(DaemonState::Starting);
                 continue;
             }
         }
@@ -555,7 +555,7 @@ async fn run(
                 };
                 owns_record = !attached;
                 let generation = next_generation.fetch_add(1, Ordering::SeqCst);
-                let _ = state_tx.send(DaemonState::Ready {
+                let _ = state_tx.send_replace(DaemonState::Ready {
                     client,
                     listen,
                     generation,
