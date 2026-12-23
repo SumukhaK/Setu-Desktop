@@ -5,5 +5,6 @@ pub mod daemon;
 pub mod events;
 pub mod identity;
 pub mod log;
+pub mod process;
 pub mod rpc;
 pub mod store;

@@ -30,9 +30,18 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] UK-05 · Small review nits (redact order, pairing-port hint, BOM, audit page) · Done in [#46](https://github.com/SumukhaK/Setu-Desktop/pull/46)
 - [x] DT-13 · This Computer's Audit Log · Done in [#44](https://github.com/SumukhaK/Setu-Desktop/pull/44)
 - [x] DT-14 · Corporate sign-in and token rotation · Done in [#50](https://github.com/SumukhaK/Setu-Desktop/pull/50) (review fixes [#51](https://github.com/SumukhaK/Setu-Desktop/pull/51))
-- [ ] DT-15 · Corporate device directory
-- [ ] DT-16 · Corporate recovery and end states
-- [ ] DT-17 · Packaging and daemon sidecar
+- [x] UK-06 · Upkeep pass: dead code and duplicate writers · Done in [#56](https://github.com/SumukhaK/Setu-Desktop/pull/56)
+- [x] DT-15 · Corporate device directory · Done in [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58)
+- [x] DT-16 · Corporate recovery and end states · Done in [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60)
+- [x] DT-17 · Packaging and daemon sidecar · Done in [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63) (reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64))
+- [x] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Done in [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66)
+- [x] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Done in [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68) (reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69))
+- [x] UK-07 · Flaky corporate tests and DT-15/DT-16 nits · Done in [#71](https://github.com/SumukhaK/Setu-Desktop/pull/71)
+- [x] BF-03 · Installed Windows app opens console windows for the daemon and adb · Done in [#73](https://github.com/SumukhaK/Setu-Desktop/pull/73)
+- [x] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
+- [x] BF-05 · First run without a relay is a dead end · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
+- [x] BF-06 · An old end notice returns after a later Disconnect · Done in [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75)
+- [x] BF-07 · Clearing the relay keeps the old one running · Done in [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76)
 
 ---
 
@@ -274,17 +283,23 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Out of scope here:** the org token service (backend ticket), corporate sign-out/revocation, and the managed Settings UI (D10).
 
 ### DT-15 · Corporate device directory
+- **Done:** [#58](https://github.com/SumukhaK/Setu-Desktop/pull/58), no review round. CI green; reviewer re-ran UI gates (354 tests), Rust gates and the real-daemon e2e (4/4, including the corporate presence test) locally.
+- **Prompt (2026-12-12).** Verified live against a v1.1.0 corporate relay + daemon: `devices.presence` lists every granted device sorted by id, offline ones as `{device_id, online:false, sessions:0}`; `sessions` counts every user's sessions to that device; no token → `-32010`, relay unreachable → `-32603` (not `-32011`); no presence event exists. The prompt drops `transport` and `connected_at` at the bridge (P08, P09) and refreshes on a 30 s poll, window focus and each hub resync epoch (P21).
 - **Files:** `src/features/devices/CorporateDirectory.tsx`, `src/state/presenceStore.ts` (30 s poll, also on focus and `events.dropped`; a successful snapshot is fresh for under 60 s from receipt; an older, missing or failed snapshot shows **Last seen unknown**; never use `connected_at` as the clock).
 - **Tests first:** P08 (rebound), P21 corporate resync.
 - **SDK binding:** `devices.presence` → `{devices:[{device_id, online, connected_at?, transport?, sessions}]}`; `session.connect {device_id}`.
 
 ### DT-16 · Corporate recovery and end states
+- **Done:** [#60](https://github.com/SumukhaK/Setu-Desktop/pull/60), no review round. CI green; reviewer re-ran the UI gates, Rust gates and the real-daemon e2e (5/5, including `real_daemon_corporate_recovery`: no_grant, unavailable, connected, then revoked through the relay admin API) locally.
+- **Prompt (2026-12-12).** Verified live against a v1.1.0 corporate relay: `session.connect {device_id}` with no token → `-32010`, an ungranted device → `-32017`, a granted offline device → `-32011`, a revoked device or user → `-32014`. From source, `-32016` comes from a relay reason containing `expired` and `-32015` from other token reasons; `-32018` is never sent to a desktop in v1.1.0 (the device emits a local `blocked` event and stays offline). The prompt adds the five connect outcomes, an SSO action for credential problems, the corporate session-cap copy, P13 (no countdown) and a read-only corporate label line (P22 desktop half).
 - **Note (2026-11-22 audit):** UK-03 ships the Solo half of the end states (`peer_closed`, `session_expired`, abnormal `session_down`, manual **Reconnect**). DT-16 extends that notice with the corporate codes and SSO routing; it does not rebuild it.
 - **Files:** `src/features/corporate/RecoveryPanel.tsx`, `endStates.ts`.
 - **Tests first:** P11 (extended), P13 (no T−5 warning without an authoritative session deadline, which v1.1.0 does not provide; a credential `expires_at` never triggers it), P10 desktop half (`-32026` / `peer_closed` → "ended on the phone" with `peer_reason` when present, no retry), P22 desktop label setting (the phone shows it under **Connected as (unverified)**).
 - **SDK binding:** `-32014`, `-32015`, `-32016`, `-32017`, `-32018`, `-32025`, `-32026`; `session_expired` and `peer_closed` events.
 
 ### DT-17 · Packaging and daemon sidecar
+- **Done:** [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63), reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64): the maintainer's Windows host is `x86_64-pc-windows-gnu`, missing from the pin, so `npm run bundle` failed there. #64 adds that triple (same windows/amd64 bytes and digest) and removes a partial temp file when `go build` fails. CI proved the pinned digest on a Windows host and the `.deb` contents; the builder's NSIS install started the bundled daemon and reached Ready.
+- **Prompt (2026-12-12).** Verified: v1.1.0 has no daemon release assets, so the sidecar is built from the pinned SDK commit (`921aded…`); the pure-Go build (`CGO_ENABLED=0 GOTOOLCHAIN=go1.24.7 -trimpath -buildvcs=false -ldflags="-s -w"`) is byte-reproducible, so each triple's SHA-256 is pinned. `externalBin` in `tauri.conf.json` would break plain `cargo` gates, so an overlay config is passed only to `tauri build`. A test `.deb` put `setu-daemon` next to `setu-desktop` (no runtime path change needed) but also shipped the three `fake-*` test binaries; `required-features = ["test-support"]` plus a self dev-dependency keeps them out while `cargo test` still builds them.
 - **Files:** `src-tauri/tauri.conf.json` (`bundle.externalBin: ["binaries/setu-daemon"]`), a fetch script that downloads and checksums the `setu-daemon` v1.1.0 release binary per target triple into `src-tauri/binaries/` (not committed), daemon path resolution switched to the sidecar location.
 - **Tests first:** checksum mismatch fails the fetch; the bundled app resolves the sidecar path on each OS (CI matrix or documented manual check).
 - **SDK binding:** none (release assets of `SumukhaK/Setu` v1.1.0).
@@ -368,6 +383,96 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
   3. Remove the UTF-8 BOM at the start of `SettingsPage.tsx` (DT-12 review nit; no test needed).
   4. DT-13 nits: style the Coverage `<dl>` as a two-column grid, show the export result under the page heading, delete a partly written export before returning `SaveFailed`, and key warnings by index (`src/features/audit/AuditPage.tsx`, `src-tauri/src/commands/audit.rs`, `src/styles/app.css`).
 
+### UK-06 · Upkeep pass: dead code and duplicate writers
+- **Done:** [#56](https://github.com/SumukhaK/Setu-Desktop/pull/56), no behaviour change. Scanned the UI with knip (repo and `--production`), port-method and CSS-selector usage, and the Rust crate by demoting every `pub` to `pub(crate)` with `app::run` as the only entry. Changes: `store::write_json_atomic` replaces four temp+sync+rename copies; `TokenInfo.token_id` (parsed, never read) and `CorporateProfile::identity_file` (never called) removed; re-exports no caller used dropped; test env guards use a named `_lock` field instead of `#[allow(dead_code)]`.
+- **Test fix:** `tests/corporate_commands.rs` `free_port()` released its `:0` port before `sign_in` bound it, so a parallel test could take it (failed gates-windows once). It now hands out distinct ports below every OS ephemeral range.
+
+### UK-07 · Flaky corporate tests and DT-15/DT-16 nits
+- **Done:** [#71](https://github.com/SumukhaK/Setu-Desktop/pull/71). Flake A: `watch::Sender::send` drops the value when nobody has subscribed, so the supervisor lost `Ready` and the `RpcClient` inside it; every state is now published with `send_replace`. Flake B: `sign_in` takes a pre-bound test listener and `free_port()` is gone. Four nits fixed; the Solo corporate copy and the startup-only label stay as won't-fix.
+- **Prompt issued 2026-12-14.** Root-cause first with a 40-run parallel stress loop (0 failures required after the fix). Leads for flake A: `watch` coalescing can hide a short-lived `Ready`, or something ends the attached connection right after `auth`. Flake B is removed by handing `sign_in` a pre-bound test listener (then `free_port()` goes). Nits: fix four; leave the Solo corporate copy and the startup-only label as won't-fix.
+- **Found in the DT-15 review (2026-12-12), present on `develop` before DT-15:** `tests/corporate_commands.rs` `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 local runs and only when run in parallel. Instrumented: the FakeDaemon receives the attach `auth`, then the attached connection ends at once, the supervisor restarts (attach then sees a closed one-connection FakeDaemon) and the watch never shows `Ready { attached: true }`. Root-cause the early connection end (FakeDaemon or supervisor) before changing the test. Also seen once on gates-windows: a sign-in test returned something other than `invalid_token`, likely the `free_port()` release-then-bind race (a UK-06 attempt to fix it with a fixed port range did not lower the rate and stays in place).
+- **DT-15 nits:** `DevicesPage` computes the corporate condition twice; the `presenceStore` "four fields" test cannot fail; `device_presence_with_timeout` is public only for tests.
+- **DT-16 nits:** a failed Reconnect renders its `RecoveryPanel` as a second `role="alert"` beside the ended notice instead of inside it; Solo `outcomeMessage` gained copy for the corporate-only outcomes (unreachable in Solo, harmless); `CorporateStatus.label` is set only at startup, so a label saved in Settings shows after the restart that applies it.
+
+## 5b. Bugfix tickets (from GitHub issues)
+
+Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. Each PR closes its issue (`Fixes #N` in the body).
+
+### BF-01 · Lost banner stays after ADB reattaches
+- **Done:** [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66), no review round. `rejoinViewOf(..., attachedSince)` skips a lost tunnel once ADB turns attached after the loss; `RejoinBanner` tracks the transition with render-time state. Known limit: if ADB drops again, the old lost tunnel can show until the next attach (a clean fix needs an SDK tunnel-opened event, §7). Issue #55 closes when `develop` reaches `main`.
+- **Issue:** [#55](https://github.com/SumukhaK/Setu-Desktop/issues/55). Steps: POCO F1, Android 10, local relay. Stop hosting on the phone for a few minutes, then start it again. The desktop session stays live, Local ADB shows attached and `adb shell` works through the tunnel, but the session card still says "The phone is unreachable. ADB will need to reattach when it's back."
+- **Root cause (traced in code; the builder confirms it with the test below before the fix):**
+  - An outage longer than the 90 s rejoin window ends tunnel T1 with `path_lost` and closes that adb connection (API_SPEC §1.5).
+  - The reattach (`adb connect` to the same session address) opens a **new tunnel** T2.
+  - The SDK sends path events only for an outage on an existing tunnel: "at most one `path_down` per outage, followed by exactly one `path_up` or `path_lost`", and a fresh tunnel sends none. Solo has audit off (DT-13), so no `audit_session_start` arrives for T2 either.
+  - `features/session/rejoinMachine.ts::rejoinViewOf` clears a `lost` tunnel only when a later `path_up` arrives on some tunnel, and `sessionStore` ignores further events for a lost tunnel. So nothing can ever clear the banner.
+- **Fix:**
+  - The lost view ends once local ADB for that session becomes **attached** after the lost was recorded. Use `attachmentOf(session.adbAddr, adb) === "attached"`.
+  - Require a transition seen after the lost: not-attached → attached. A stale `device` row from before the outage must not hide a fresh lost.
+  - Keep the rule pure (`rejoinMachine`, with the attachment and its observed time passed in) rather than adding state to `RejoinBanner`.
+  - A later `path_up` still clears the banner as today, and Dismiss is unchanged.
+- **Files:** `src/features/session/{rejoinMachine.ts,RejoinBanner.tsx}` and their tests; `SessionCard.tsx` only if a prop must pass through.
+- **Tests first:**
+  - lost, then ADB attached (transition) → no banner;
+  - lost while ADB was already attached and never dropped → banner stays;
+  - lost, then a `path_up` on another tunnel → no banner (regression);
+  - holding text and Dismiss unchanged;
+  - P14 stays green.
+  - An optional real-daemon e2e (lost then reattach) is welcome if the rejoin window can be shortened; otherwise give manual evidence on the phone.
+- **Out of scope:** auto `adb connect` after a lost, and any SDK change (a "tunnel opened" event would be an SDK ask, §7).
+
+### BF-02 · Windows GNU dev build setup and check
+- **Done:** [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68), reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69): `dev.mjs` defaulted `fileExists` to an async function while `preflight` is synchronous, so the existence check could never fail; #69 uses `fs.existsSync` and tests the real default. Builder ran both manual checks on a Windows GNU machine (remediation without MinGW; app starts with `SETU_MINGW_BIN`). Issue #53 closes when `develop` reaches `main`.
+- **Issue:** [#53](https://github.com/SumukhaK/Setu-Desktop/issues/53).
+  - Setup: Windows 10 with the GNU Rust toolchain (`x86_64-pc-windows-gnu`).
+  - Failure: `npm run tauri dev` fails at the final link (`cannot find -lmingwex`, `-lgcc`, `crtend.o`, …). rustup's self-contained `ld.exe` resolves first and has no MinGW runtime libraries.
+  - Workaround: prepending a full WinLibs `mingw64\bin` to `PATH` fixes it.
+  - CI never sees this, because `gates-windows` uses MSVC.
+  - This is a developer setup gap, not product code. `build.rs` already handles the GNU WebView2Loader copy.
+- **Fix:**
+  1. Add a README "Windows development" section:
+     - MSVC is recommended and matches CI: VS Build Tools "Desktop development with C++", then `rustup default stable-x86_64-pc-windows-msvc`.
+     - The GNU alternative: WinLibs UCRT/POSIX/SEH, `mingw64\bin` on `PATH`, then check with `gcc --version` and `where ld`.
+     - The non-fatal `.rsrc merge failure: multiple non-default manifests` warning is expected on GNU.
+  2. **Prompt decision (2026-12-14):** a Node launcher replaces the suggested `scripts/dev.ps1`, so the check is testable on both CI runners with the existing `test:scripts` hook (DT-17) and needs no PowerShell. Add `scripts/dev/preflight.mjs` (pure: `(hostTriple, gccPath, mingwexPath) → ok | {remediation}`) and `scripts/dev/dev.mjs` (probes `rustc -vV`, prepends `SETU_MINGW_BIN` on `*-windows-gnu`, runs the preflight, then launches the local Tauri CLI `dev`), with `"dev:desktop": "node scripts/dev/dev.mjs"`. On GNU, `gcc -print-file-name=libmingwex.a` prints the bare name when the library is missing (checked on a Linux gcc), so "resolves" means an absolute path that exists.
+  3. Fix the README intro, which still says "Browser wireframes", and the "plain library for now" line in "Build the native core".
+- **Files:** `README.md`, `scripts/dev/{preflight.mjs,dev.mjs,preflight.test.mjs}`, `package.json`.
+- **Tests first:** `node:test` cases for the preflight (MSVC/Linux/macOS hosts → ok with no gcc probe; GNU with no gcc, with gcc but a bare `libmingwex.a`, or with a missing path → the remediation text; GNU with both → ok) and for the `SETU_MINGW_BIN` PATH prepend. Manual: a fresh GNU shell without MinGW prints the remediation instead of the linker dump; with WinLibs, the app starts.
+- **Out of scope:** a Windows GNU CI job; switching CI off MSVC.
+
+### BF-03 · Installed Windows app opens console windows
+- **Done:** [#73](https://github.com/SumukhaK/Setu-Desktop/pull/73).
+- **Found:** 2026-12-23 audit of `develop` @ `f7370b0`, by reading the code. `gates-windows` confirms a plain spawn gets a window and the fixed ones don't.
+- **Root cause:** the release binary is a GUI program (`windows_subsystem = "windows"`), so it has no console. `setu-daemon.exe` and `adb.exe` are console programs, and `supervisor.rs::spawn_once` and `adb/connect.rs::adb_connect` start them with no creation flags. Windows then gives each one its own visible console. The daemon's stays open for its whole life, and closing it kills the daemon and every session. `tauri dev` hides this because the children share the terminal.
+- **Fix:** one helper sets `CREATE_NO_WINDOW` on both spawns on Windows. Not `DETACHED_PROCESS`: the daemon runs `adb` itself for `session.pair_adb`, and a child of a process with no console at all would get a new visible one.
+- **Tests first:** on Windows, a child started through the supervisor and one started through `adb_connect` report no console window (`gates-windows` runs them).
+
+### BF-04 · Connect ADB needs adb on PATH and a running ADB server
+- **Done:** [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74).
+- **Found:** same audit. Two dead ends on a computer where Android Studio is installed but nothing has run `adb` yet:
+  - `resolve_adb_path` tries only `SETU_ADB_PATH` and `PATH`. Android Studio does not put `platform-tools` on `PATH`, so **Connect ADB** answers "weren't found".
+  - With no ADB server running, the session card says "ADB server isn't running" and hides **Connect ADB**, although `adb connect` starts the server itself.
+- **Fix:** resolve `SETU_ADB_PATH`, then `adb` on `PATH`, then `platform-tools` under `ANDROID_HOME`, `ANDROID_SDK_ROOT` and the default SDK folder of each OS. Pass a path found outside `PATH` to the daemon as `--adb`, so Diagnostics and `session.pair_adb` use the same one. Show **Connect ADB** when the server is down. The watcher still never starts a server by itself.
+- **Tests first:** the resolution order; the daemon config carries the resolved path; `server_down` shows **Connect ADB** and calls connect once.
+
+### BF-05 · First run without a relay is a dead end
+- **Done:** [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74).
+- **Found:** same audit. An installer built without `SETU_RELAY_URL` opens on "No relay configured" with no way forward on the page, and **Pair new device** can only fail. After the user finds Settings and saves a relay, nothing starts until they quit from the tray and open Setu again.
+- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost). Pairing dialog, seen in the same run: focus the code field on open and submit with Enter.
+- **Tests first:** the link and the disabled button; the apply outcome for no supervisor with and without an effective relay.
+
+### BF-06 · An old end notice returns after a later Disconnect
+- **Done:** [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75).
+- **Found:** 2026-12-23 on Windows with a POCO F1. End a session on the phone, reconnect, then press **Disconnect** on the desktop: the page says "The session was ended on the phone. Reason: ended_on_device".
+- **Root cause:** `App` only hid an ended notice while its device had a live session. When the later session closed normally the filter let the old notice through again. Dismissals were also keyed by session id, which restarts at `s1` with the daemon, so a dismissal could hide a later session's notice.
+- **Fix:** the store drops a device's ended sessions as soon as it has a live one; dismissals use the id plus the end time.
+
+### BF-07 · Clearing the relay keeps the old one running
+- **Done:** [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76).
+- **Found:** 2026-12-23 on Windows. Clearing the relay in Settings and pressing **Apply and restart** says "They apply the next time Setu starts", and the service keeps using the old relay.
+- **Root cause:** with no relay there is no daemon config, and `apply_settings` returned `SavedForNextStart` before looking at the running supervisor.
+- **Fix:** end the sessions (the page already asks first), stop the daemon this app started and relaunch into the no-relay page. An attached daemon still gets `SavedNotOwned`.
+
 ## 6. Setu-mobile tickets (in order)
 
 ### AT-01 · Project scaffold and SDK test seam
@@ -427,5 +532,5 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 
 - **Org token service** (required before DT-14 ships): takes an OIDC identity plus `identity.public_key` and returns an EdDSA Setu JWT with `cnf.key` binding and a short expiry; the refresher writes `--identity-file`.
 - **EMM rollout guide:** push per-device policy from `GET /v1/policy?device=<id>`; `relay_pin` mandatory in corporate.
-- **SDK v1.1.1 requests:** (1) `peer_user` (verified subject) and `peer_fingerprint` on `session_open` / `DeviceSession`; (2) `transport` on `session_up` or a `stream_open` event; (3) `expires_at` on `SessionInfo` / `session_up` when a cap applies; (4) solo `trustedDesktops()` / `revokeDesktop()` on the phone; (5) a daemon `shutdown` RPC (or exit when the last authenticated client asks), so Quit can stop a daemon the app attached to rather than spawned.
+- **SDK v1.1.1 requests:** (1) `peer_user` (verified subject) and `peer_fingerprint` on `session_open` / `DeviceSession`; (2) `transport` on `session_up` or a `stream_open` event; (3) `expires_at` on `SessionInfo` / `session_up` when a cap applies; (4) solo `trustedDesktops()` / `revokeDesktop()` on the phone; (5) a daemon `shutdown` RPC (or exit when the last authenticated client asks), so Quit can stop a daemon the app attached to rather than spawned; (6) `session.stop` should tell the phone. `SetuSession.Stop` cancels the context and `RunDesktop` runs `closeAll("")`, which closes each tunnel without a close record, so the phone waits out the 90 s rejoin window showing "Path: reconnecting" (read in `core/internal/engine/{connect,tunnel}.go` and seen on a POCO F1, 2026-12-23). Item 2 is also why the desktop shows "Path unknown" in Solo while the phone already shows `relay-tcp`: `session_up` carries only `addr` and `device_id`.
 - **Device lab gate** before enabling DT-10 by default: Pixel (Android 15, Wi-Fi), Samsung (Android 14), Xiaomi (Android 10 tcpip, cellular), and one ColorOS phone. Cover pairing, a 60 s airplane-mode outage, `endSession`, and session cap expiry.

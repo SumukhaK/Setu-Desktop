@@ -38,6 +38,28 @@ describe("PairDialog", () => {
     expect(connect).toHaveBeenCalledWith("0012-345678");
   });
 
+  it("focuses the code field and submits with Enter (BF-05)", () => {
+    const { port, connect } = fakePort({ outcome: "cancelled" });
+    const { input } = submitCode(port);
+    expect(input).toHaveFocus();
+    const form = input.form;
+    if (form === null) {
+      throw new Error("the code field belongs to a form");
+    }
+    fireEvent.submit(form);
+    expect(connect).toHaveBeenCalledExactlyOnceWith("0012-345678");
+  });
+
+  it("does not submit a partial code with Enter", () => {
+    const { port, connect } = fakePort({ outcome: "cancelled" });
+    const { input } = submitCode(port);
+    fireEvent.change(input, { target: { value: "0012-3456" } });
+    if (input.form !== null) {
+      fireEvent.submit(input.form);
+    }
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it("keeps Connect disabled for letters and partial codes", () => {
     const { port } = fakePort({
       outcome: "connected",

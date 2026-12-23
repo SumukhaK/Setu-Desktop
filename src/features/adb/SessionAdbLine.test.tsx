@@ -89,7 +89,7 @@ describe("SessionAdbLine", () => {
     expect(screen.queryByRole("button", { name: "Connect ADB" })).toBeNull();
   });
 
-  it("shows the server-down label without a connect button", async () => {
+  it("offers Connect ADB while the server is down, because adb starts it (BF-04)", async () => {
     const fake = fakePort();
     render(<Harness port={fake.port} />);
 
@@ -97,8 +97,14 @@ describe("SessionAdbLine", () => {
       fake.emit({ server: "down" });
     });
 
-    expect(await screen.findByText(`${addr} · ADB server isn't running`)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Connect ADB" })).toBeNull();
+    expect(
+      await screen.findByText(`${addr} · ADB server isn't running. Connect ADB starts it.`),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Connect ADB" }));
+    await waitFor(() => {
+      expect(fake.connect).toHaveBeenCalledTimes(1);
+    });
+    expect(fake.connect).toHaveBeenCalledWith(addr);
   });
 
   it("calls connect once and adds nothing after success", async () => {
@@ -123,7 +129,7 @@ describe("SessionAdbLine", () => {
   const failures: [AdbConnectOutcome, string][] = [
     [
       { outcome: "missing" },
-      "Android Platform Tools (adb) weren't found. Install them or set SETU_ADB_PATH.",
+      "Android Platform Tools (adb) weren't found. Install them with Android Studio's SDK Manager, or set SETU_ADB_PATH.",
     ],
     [{ outcome: "timed_out" }, "adb connect didn't answer in 10 seconds. Try again."],
     [{ outcome: "not_loopback" }, "Setu only connects ADB to this computer's loopback address."],

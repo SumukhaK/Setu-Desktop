@@ -41,6 +41,15 @@ const lost: TunnelState = {
   reason: "rejoin_window_expired",
   at: 1000,
 };
+const attachedAdb: AdbSnapshot = {
+  server: "up",
+  devices: [{ serial: ADDR, state: "device" }],
+};
+const absentAdb: AdbSnapshot = { server: "up", devices: [] };
+const offlineAdb: AdbSnapshot = {
+  server: "up",
+  devices: [{ serial: ADDR, state: "offline" }],
+};
 
 describe("RejoinBanner", () => {
   beforeEach(() => {
@@ -85,6 +94,69 @@ describe("RejoinBanner", () => {
       "The phone is unreachable. ADB will need to reattach when it's back.",
     );
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the lost alert when ADB attaches after the loss (#55)", () => {
+    const { rerender } = render(
+      <RejoinBanner session={session({ t1: lost })} adb={absentAdb} clock={clock} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The phone is unreachable. ADB will need to reattach when it's back.",
+    );
+
+    advance(5000);
+    rerender(<RejoinBanner session={session({ t1: lost })} adb={attachedAdb} clock={clock} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the lost alert when ADB was already attached before the loss", () => {
+    const { rerender } = render(
+      <RejoinBanner session={session({ t1: down })} adb={attachedAdb} clock={clock} />,
+    );
+    advance(2000);
+    rerender(
+      <RejoinBanner
+        session={session({ t1: { state: "lost", reason: "rejoin_window_expired", at: 3000 } })}
+        adb={attachedAdb}
+        clock={clock}
+      />,
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("clears the lost alert only on an attach that follows the loss", () => {
+    const lostAt3000 = (): LiveSession =>
+      session({ t1: { state: "lost", reason: "rejoin_window_expired", at: 3000 } });
+    const { rerender } = render(
+      <RejoinBanner session={session({ t1: down })} adb={attachedAdb} clock={clock} />,
+    );
+    advance(2000);
+    rerender(<RejoinBanner session={lostAt3000()} adb={attachedAdb} clock={clock} />);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    rerender(<RejoinBanner session={lostAt3000()} adb={offlineAdb} clock={clock} />);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    advance(5000);
+    rerender(<RejoinBanner session={lostAt3000()} adb={attachedAdb} clock={clock} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the lost alert when another tunnel comes up", () => {
+    const { rerender } = render(
+      <RejoinBanner session={session({ t1: lost })} adb={absentAdb} clock={clock} />,
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    advance(1000);
+    rerender(
+      <RejoinBanner
+        session={session({ t1: lost, t2: { state: "up", transport: "lan", at: 2000 } })}
+        adb={absentAdb}
+        clock={clock}
+      />,
+    );
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

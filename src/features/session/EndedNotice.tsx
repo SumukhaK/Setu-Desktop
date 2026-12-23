@@ -1,12 +1,15 @@
 import { useRef, useState } from "react";
 
 import type { EndedSession } from "../../state/sessionStore";
-import { connectMessage } from "../devices/devicesPort";
+import { RecoveryPanel } from "../corporate/RecoveryPanel";
+import type { Recovery } from "../corporate/endStates";
+import { recoveryOf } from "../corporate/endStates";
+import type { WorkspaceMode } from "../corporate/corporatePort";
 import type { ConnectOutcome } from "../pair/pairPort";
 
 const UNREACHABLE = "Couldn't reach the Setu service. Try again.";
 
-function sentenceOf(ended: EndedSession): string | null {
+function sentenceOf(ended: EndedSession, mode: WorkspaceMode): string | null {
   switch (ended.reason) {
     case "closed":
       return null;
@@ -15,7 +18,9 @@ function sentenceOf(ended: EndedSession): string | null {
         ? "The session was ended on the phone."
         : `The session was ended on the phone. Reason: ${ended.peerReason}`;
     case "session_expired":
-      return "The session time limit was reached.";
+      return mode === "corporate"
+        ? "Your organization's session time limit was reached."
+        : "The session time limit was reached.";
     case "error":
       return "The connection to the phone ended unexpectedly.";
   }
@@ -26,16 +31,20 @@ export function EndedNotice({
   canReconnect,
   reconnect,
   onDismiss,
+  mode = "solo",
+  onSignIn,
 }: {
   ended: EndedSession;
   canReconnect: boolean;
   reconnect: (deviceId: string) => Promise<ConnectOutcome>;
   onDismiss: (sessionId: string) => void;
+  mode?: WorkspaceMode;
+  onSignIn?: () => void;
 }) {
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
   const inFlight = useRef(false);
-  const sentence = sentenceOf(ended);
+  const sentence = sentenceOf(ended, mode);
 
   if (sentence === null) {
     return null;
@@ -47,19 +56,19 @@ export function EndedNotice({
     }
     inFlight.current = true;
     setPending(true);
-    setMessage(null);
+    setRecovery(null);
     void reconnect(ended.deviceId).then(
       (outcome) => {
         inFlight.current = false;
         setPending(false);
         if (outcome.outcome !== "connected") {
-          setMessage(connectMessage(outcome));
+          setRecovery(recoveryOf(outcome, mode));
         }
       },
       () => {
         inFlight.current = false;
         setPending(false);
-        setMessage(UNREACHABLE);
+        setRecovery({ message: UNREACHABLE, action: null });
       },
     );
   };
@@ -68,7 +77,9 @@ export function EndedNotice({
     <div role="alert" className="notice warning">
       <div>
         <p>{sentence}</p>
-        {message !== null && <p>{message}</p>}
+        {recovery !== null && (
+          <RecoveryPanel recovery={recovery} onSignIn={onSignIn} asAlert={false} />
+        )}
       </div>
       {canReconnect && ended.deviceId !== null && (
         <button

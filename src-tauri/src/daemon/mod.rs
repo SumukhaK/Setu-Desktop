@@ -6,7 +6,7 @@ mod supervisor;
 mod workspace;
 
 pub use config::{CorporateFlags, DaemonConfig};
-pub use ready_line::{parse, ReadyLine};
+pub use ready_line::parse;
 pub use supervisor::{
     connect_authenticated, DaemonState, RestartOutcome, Supervisor, SupervisorOptions,
 };

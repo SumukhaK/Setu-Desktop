@@ -476,6 +476,10 @@ svg.icon {
 .standard-card {
   padding: 16px;
 }
+.relay-card {
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
 .standard-card > .list {
   margin-inline: -16px;
 }

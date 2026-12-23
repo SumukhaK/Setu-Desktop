@@ -58,6 +58,9 @@ pub struct SettingsView {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ApplyOutcome {
     Applied,
+    /// The shell restarts the app: a first relay was saved with nothing running
+    /// (BF-05), or the relay was cleared and the service was stopped (BF-07).
+    Relaunching,
     SavedForNextStart,
     SavedNotOwned,
     Invalid {
@@ -147,13 +150,14 @@ pub fn build_config(
     fallback_relay: Option<String>,
     settings: &ConnectionSettings,
     computer_name: Option<String>,
+    adb_path: Option<PathBuf>,
 ) -> Option<DaemonConfig> {
     let relay = settings.relay.clone().or(fallback_relay)?;
     Some(DaemonConfig {
         daemon_path,
         relay,
         label: settings.label.clone().or(computer_name),
-        adb_path: None,
+        adb_path,
         relay_pin: settings.relay_pin.clone(),
         proxy: settings.proxy.clone(),
         corporate: None,
@@ -189,6 +193,7 @@ pub async fn apply_settings(
     fallback_relay: Option<String>,
     daemon_path: PathBuf,
     computer_name: Option<String>,
+    adb_path: Option<PathBuf>,
 ) -> ApplyOutcome {
     let settings = match validate(input, fallback_relay.as_deref()) {
         Ok(settings) => settings,
@@ -202,11 +207,19 @@ pub async fn apply_settings(
     if store.save(&settings).is_err() {
         return ApplyOutcome::SaveFailed;
     }
+    let config = build_config(
+        daemon_path,
+        fallback_relay,
+        &settings,
+        computer_name,
+        adb_path,
+    );
     let Some(supervisor) = supervisor else {
-        return ApplyOutcome::SavedForNextStart;
-    };
-    let Some(config) = build_config(daemon_path, fallback_relay, &settings, computer_name) else {
-        return ApplyOutcome::SavedForNextStart;
+        return if config.is_some() {
+            ApplyOutcome::Relaunching
+        } else {
+            ApplyOutcome::SavedForNextStart
+        };
     };
     if matches!(
         &*supervisor.subscribe().borrow(),
@@ -217,6 +230,12 @@ pub async fn apply_settings(
 
     let client = current_client(supervisor);
     let _ = tokio::time::timeout(Duration::from_secs(5), end_all_sessions(client)).await;
+    let Some(config) = config else {
+        // The relay was cleared: stop using the old one now, and come back up
+        // on the no-relay page (BF-07).
+        supervisor.stop().await;
+        return ApplyOutcome::Relaunching;
+    };
     match supervisor.restart_with(config).await {
         RestartOutcome::Restarting => ApplyOutcome::Applied,
         RestartOutcome::NotOwned => ApplyOutcome::SavedNotOwned,

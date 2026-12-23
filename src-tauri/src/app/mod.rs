@@ -38,12 +38,10 @@ mod shell {
         apply_settings, build_config, settings_view, ApplyOutcome, SettingsInput, SettingsView,
     };
     use crate::commands::{
-        cancel_pending, connect_with_code, pair_adb, run_doctor, ConnectOutcome, DoctorOutcome,
-        PairAdbOutcome, PendingConnect,
+        cancel_pending, connect_with_code, device_presence, pair_adb, run_doctor, ConnectOutcome,
+        DoctorOutcome, PairAdbOutcome, PendingConnect, PresenceOutcome,
     };
-    use crate::daemon::{
-        CorporateFlags, DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace,
-    };
+    use crate::daemon::{DaemonState, Supervisor, SupervisorOptions, Workspace};
     use crate::events::{start as start_event_hub, EventHub};
     use crate::identity::profile::CorporateProfile;
     use crate::store::nicknames::NicknameStore;
@@ -193,6 +191,15 @@ mod shell {
             })
     }
 
+    /// Restart the app after the page has had time to show the outcome.
+    fn restart_soon(app: &tauri::AppHandle) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            handle.restart();
+        });
+    }
+
     #[tauri::command]
     fn daemon_status(state: tauri::State<'_, AppState>) -> AppStatus {
         lock_status(&state).clone()
@@ -211,18 +218,24 @@ mod shell {
     #[tauri::command]
     async fn settings_apply(
         input: SettingsInput,
+        app: tauri::AppHandle,
         state: tauri::State<'_, AppState>,
     ) -> Result<ApplyOutcome, String> {
         ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
-        Ok(apply_settings(
+        let outcome = apply_settings(
             &state.settings,
             state.supervisor.as_ref(),
             &input,
             state.fallback_relay.clone(),
             state.daemon_path.clone(),
             computer_name(),
+            adb::daemon_adb_path(adb::installed_adb()),
         )
-        .await)
+        .await;
+        if outcome == ApplyOutcome::Relaunching {
+            restart_soon(&app);
+        }
+        Ok(outcome)
     }
 
     #[tauri::command]
@@ -265,6 +278,7 @@ mod shell {
             http: &http,
             browser: &SystemBrowser,
             flight: &state.sign_in_flight,
+            listener: None,
         })
         .await;
 
@@ -321,11 +335,7 @@ mod shell {
             if let Some(supervisor) = state.supervisor.as_ref() {
                 supervisor.stop().await;
             }
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                handle.restart();
-            });
+            restart_soon(&app);
         }
         Ok(outcome)
     }
@@ -404,6 +414,13 @@ mod shell {
     }
 
     #[tauri::command]
+    async fn devices_presence(
+        state: tauri::State<'_, AppState>,
+    ) -> Result<PresenceOutcome, String> {
+        Ok(device_presence(ready_client(&state), &state.nicknames).await)
+    }
+
+    #[tauri::command]
     async fn session_stop(
         session_id: String,
         state: tauri::State<'_, AppState>,
@@ -424,7 +441,7 @@ mod shell {
 
     #[tauri::command]
     async fn adb_connect(adb_addr: String) -> Result<AdbConnectOutcome, String> {
-        let adb = adb::resolve_adb_path(std::env::var_os("SETU_ADB_PATH"));
+        let adb = adb::installed_adb();
         Ok(adb::adb_connect(&adb, &adb_addr, Duration::from_secs(10)).await)
     }
 
@@ -515,6 +532,7 @@ mod shell {
                 devices_list,
                 devices_forget,
                 device_set_nickname,
+                devices_presence,
                 adb_status,
                 adb_connect,
                 diagnostics_run,
@@ -561,28 +579,22 @@ mod shell {
                     .unwrap_or_else(|| PathBuf::from("."));
                 let daemon_path =
                     resolve_daemon_path(std::env::var_os("SETU_DAEMON_PATH"), &exe_dir);
+                let adb_path = adb::daemon_adb_path(adb::installed_adb());
                 let config = match (effective_corporate, profile.as_ref()) {
-                    (true, Some(profile)) => {
-                        // The profile relay is authoritative; SETU_RELAY_URL
-                        // never applies to a corporate workspace.
-                        Some(DaemonConfig {
-                            daemon_path: daemon_path.clone(),
-                            relay: profile.relay.clone(),
-                            label: stored.label.clone().or_else(computer_name),
-                            adb_path: None,
-                            relay_pin: Some(profile.relay_pin.clone()),
-                            proxy: None,
-                            corporate: Some(CorporateFlags {
-                                identity_file: corporate_identity.clone(),
-                                policy_file: profile.policy_file.clone(),
-                            }),
-                        })
-                    }
+                    (true, Some(profile)) => Some(corporate::corporate_config(
+                        daemon_path.clone(),
+                        profile,
+                        stored.label.clone(),
+                        computer_name(),
+                        corporate_identity.clone(),
+                        adb_path,
+                    )),
                     _ => build_config(
                         daemon_path.clone(),
                         fallback_relay.clone(),
                         &stored,
                         computer_name(),
+                        adb_path,
                     ),
                 };
                 let initial = match &config {
@@ -596,6 +608,7 @@ mod shell {
                     None,
                     false,
                     None,
+                    config.as_ref().and_then(|config| config.label.clone()),
                 );
                 let supervisor = config.map(|config| {
                     let workspace = workspace.clone();

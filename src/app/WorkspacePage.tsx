@@ -1,4 +1,5 @@
 import { StatusStrip } from "../daemon/StatusStrip";
+import { useDaemonStatus } from "../daemon/status";
 import type { DaemonPort } from "../daemon/status";
 import type { AdbPort, AdbSnapshot } from "../features/adb/adbStatus";
 import { SignIn, signInMessage } from "../features/corporate/SignIn";
@@ -14,6 +15,7 @@ import { EndedNotice } from "../features/session/EndedNotice";
 import { SessionCard } from "../features/session/SessionCard";
 import type { SessionPort } from "../features/session/sessionPort";
 import type { Clock } from "../state/clock";
+import { endedKey } from "../state/sessionStore";
 import type { EndedSession, LiveSession } from "../state/sessionStore";
 import { Icon } from "./Icon";
 
@@ -41,6 +43,7 @@ export function WorkspacePage({
   onDismissEnded,
   reconnect,
   onMoveToTray,
+  onOpenSettings,
   mode = "solo",
   org = null,
   relay = null,
@@ -52,6 +55,7 @@ export function WorkspacePage({
   signInBusy = false,
   tokenRejected = false,
   onSignIn,
+  label = null,
 }: {
   port: DaemonPort;
   sessions: readonly LiveSession[];
@@ -68,9 +72,10 @@ export function WorkspacePage({
   pairDraft: string;
   onPairDraftChange: (value: string) => void;
   ended: readonly EndedSession[];
-  onDismissEnded: (sessionId: string) => void;
+  onDismissEnded: (session: EndedSession) => void;
   reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
   onMoveToTray?: () => void;
+  onOpenSettings?: () => void;
   mode?: "solo" | "corporate";
   org?: string | null;
   relay?: string | null;
@@ -82,7 +87,10 @@ export function WorkspacePage({
   signInBusy?: boolean;
   tokenRejected?: boolean;
   onSignIn?: () => void;
+  label?: string | null;
 }) {
+  const daemon = useDaemonStatus(port);
+  const noRelay = daemon?.state === "not_configured";
   const count = sessions.length;
   const corporate = mode === "corporate";
   const line =
@@ -107,6 +115,9 @@ export function WorkspacePage({
               Signed in as {signedIn.subject} · Expires{" "}
               {new Date(signedIn.expires_at).toLocaleString()}
             </p>
+          )}
+          {corporate && label !== null && (
+            <p className="muted">Phones see this computer as “{label}” (unverified).</p>
           )}
         </div>
         {onMoveToTray !== undefined && (
@@ -137,7 +148,21 @@ export function WorkspacePage({
             )}
         </div>
       )}
-      <StatusStrip port={port} />
+      <StatusStrip status={daemon} />
+      {noRelay && onOpenSettings !== undefined && (
+        <section className="card standard-card relay-card">
+          <h2>Add a relay to get started</h2>
+          <p>
+            Setu reaches your phone through a relay. Use the same relay address on this computer and
+            on the phone.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button primary" onClick={onOpenSettings}>
+              Open Settings
+            </button>
+          </div>
+        </section>
+      )}
       {corporate && signedIn === null && onSignIn !== undefined && (
         <SignIn
           org={org}
@@ -153,11 +178,15 @@ export function WorkspacePage({
       <p>{line}</p>
       {ended.map((session) => (
         <EndedNotice
-          key={session.sessionId}
+          key={endedKey(session)}
           ended={session}
           canReconnect={reconnect !== undefined && session.deviceId !== null}
           reconnect={reconnect ?? noReconnect}
-          onDismiss={onDismissEnded}
+          onDismiss={() => {
+            onDismissEnded(session);
+          }}
+          mode={mode}
+          onSignIn={corporate ? onSignIn : undefined}
         />
       ))}
       {sessions.map((session) => (
@@ -174,12 +203,12 @@ export function WorkspacePage({
       ))}
       {corporate && (
         <p className="muted">
-          Device access is managed by your organization. The directory arrives in DT-15.
+          Device access is managed by your organization. Open Devices to connect.
         </p>
       )}
       {pairPort !== undefined && !corporate && (
         <>
-          <button type="button" className="button primary" onClick={onPair}>
+          <button type="button" className="button primary" disabled={noRelay} onClick={onPair}>
             <Icon name="plus" />
             Pair new device
           </button>

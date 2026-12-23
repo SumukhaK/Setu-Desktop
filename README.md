@@ -1,8 +1,31 @@
 # Setu Desktop
 
-Browser wireframes for the Setu desktop companion on Windows, macOS, and Linux. The selected design combines the Relay workspace layout with the Signal status strip. The strip keeps the authenticated local listener, local ADB attachment, and observed transport separate.
+Setu Desktop is the Tauri v2 desktop app for Windows, macOS and Linux. It pairs with the Setu phone app, carries ADB through the encrypted relay, and shows the live session's transport and connection state.
 
 [Current workspace preview](docs/previews/current.png) · [Screen inventory and wireframes](docs/SCREENS.md) · [Canonical journeys and TDD acceptance tests](docs/JOURNEYS.md)
+
+## Branches and merging
+
+**Start every change from `develop` and open its pull request into `develop`.**
+
+```
+git checkout develop && git pull
+git checkout -b feature/<ticket>-<short-name>   # or bugfix/, upkeep/
+# ... commit, push, open a PR with base: develop
+```
+
+| Branch | Purpose | How changes get in |
+|---|---|---|
+| `develop` | Integration branch. All feature, bugfix and upkeep work lands here. | Pull request only |
+| `main` | Default branch and releases. Moves only by a release PR from `develop`. | Pull request only (`develop` → `main`) |
+
+GitHub rulesets (`protect-develop`, `protect-main`) enforce this on both branches. Nobody can bypass them, the owner included:
+
+- **A pull request is required.** Direct pushes are rejected. No approving review is needed, so you can merge your own PR.
+- **CI must be green before merge:** `gates-linux`, `gates-windows` and `e2e-linux`. Your branch does not have to be up to date with its base.
+- **No force-pushes and no deleting the branch.**
+
+A `Closes #N` line in a PR into `develop` does not close the issue when that PR merges. GitHub closes issues automatically only for PRs into the default branch (`main`), so close the issue by hand or list it in the release PR.
 
 ## Open the current prototype
 
@@ -12,7 +35,7 @@ The wireframe uses fixtures. The canonical journeys specify which actions map di
 
 ## Build the native core
 
-The Rust native core lives in `src-tauri/`. It's a plain library for now; the Tauri app shell and the React UI arrive in later tickets. You need a stable Rust toolchain.
+The Rust native core and the Tauri app shell live in `src-tauri/`; the React UI lives in `src/`. You need a stable Rust toolchain.
 
 ```sh
 cd src-tauri
@@ -22,6 +45,25 @@ cargo test
 ```
 
 For the device-lab-only Android 11+ debugger pairing UI, build and run with `VITE_SETU_ADB_PAIR=1 npm run tauri dev`.
+
+## Windows development
+
+MSVC is the recommended toolchain and matches CI. Install Visual Studio Build Tools with **Desktop development with C++**, then switch the default toolchain:
+
+```sh
+rustup default stable-x86_64-pc-windows-msvc
+```
+
+The GNU toolchain also works. Install WinLibs MinGW-w64 (UCRT, POSIX threads, SEH) from https://winlibs.com/ and put its `mingw64\bin` first on `PATH`, or set `SETU_MINGW_BIN` to that folder. Check the setup with:
+
+```sh
+gcc --version
+where ld
+```
+
+Use `npm run dev:desktop` to start the app. It reads the Rust host, and on a GNU host it checks that `gcc -print-file-name=libmingwex.a` resolves to an existing file. When the MinGW runtime is missing, it prints setup instructions and exits 1 instead of failing later with a linker dump. With MSVC it starts Tauri directly. `npm run tauri dev` still works when your setup is already correct.
+
+On GNU, the build may print `.rsrc merge failure: multiple non-default manifests`. That warning is expected and harmless; the build continues.
 
 ## Real-daemon smoke test
 
@@ -35,6 +77,16 @@ cd src-tauri && SETU_E2E_BIN_DIR="$HOME/setu-bin" cargo test --test e2e_real_dae
 ```
 
 The test starts a loopback relay and phone agent, pairs by code, echoes a 24-byte ADB header through the tunnel, restarts the relay after a four-second outage, and checks stop, nickname, connect-by-id and forget. The same run is part of CI in `.github/workflows/ci.yml`.
+
+## Build an installer
+
+`npm run bundle` builds the checksummed `setu-daemon` v1.1.0 from the pinned SDK tag (reusing the checkout in `src-tauri/target/setu-sdk/`) into `src-tauri/binaries/`, then bundles the desktop app with the sidecar enabled through `src-tauri/tauri.bundle.conf.json`.
+
+```sh
+npm run bundle
+```
+
+Extra arguments pass through, e.g. `npm run bundle -- --bundles deb`. The installer is written to `src-tauri/target/release/bundle/`. No test binary ever ships: the fake bins are gated behind the `test-support` feature.
 
 Work is tracked ticket by ticket in [docs/TDD_TICKETS.md](docs/TDD_TICKETS.md). Builders start from [docs/prompts/CURRENT_TASK.md](docs/prompts/CURRENT_TASK.md).
 

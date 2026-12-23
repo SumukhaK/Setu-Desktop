@@ -281,11 +281,28 @@ describe("reduce", () => {
     expect(next.ended[0]?.reason).toBe("error");
   });
 
+  it("drops a device's ended sessions once it is live again, and no other's (BF-06)", () => {
+    const old = (deviceId: string | null): SessionStoreState["ended"][number] => ({
+      sessionId: "s1",
+      deviceId,
+      reason: "peer_closed",
+      peerReason: null,
+      at: 1,
+    });
+    const state: SessionStoreState = {
+      ...synced([]),
+      ended: [old("pixel-7"), old("other"), old(null)],
+    };
+    const up = message({ type: "session_up", session: "s2", addr: "a", device_id: "pixel-7" });
+    expect(reduce(state, up, 2).ended).toEqual([old("other"), old(null)]);
+    expect(reduce(state, snap(2, [info("s2")]), 2).ended).toEqual([old("other"), old(null)]);
+  });
+
   it("keeps at most twenty ended sessions, newest first", () => {
     let state = synced([info("s1")]);
     for (let index = 0; index < 25; index += 1) {
       const id = `s${String(index)}`;
-      state = { ...state, live: { ...state.live, [id]: live(id) } };
+      state = { ...state, live: { [id]: { ...live(id), deviceId: `phone-${id}` } } };
       state = reduce(state, message({ type: "session_down", session: id, abnormal: false }), index);
     }
     expect(state.ended).toHaveLength(20);

@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:desktop": "node scripts/dev/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sidecar": "node scripts/sidecar/build-daemon.mjs",
+    "bundle": "npm run sidecar && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "test:scripts": "node --test \"scripts/**/*.test.mjs\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",

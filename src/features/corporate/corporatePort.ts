@@ -18,6 +18,7 @@ export interface CorporateStatus {
   signed_in: CorporateSignedIn | null;
   needs_sign_in: boolean;
   problem: CorporateProblem | null;
+  label: string | null;
 }
 
 export type SignInOutcome =

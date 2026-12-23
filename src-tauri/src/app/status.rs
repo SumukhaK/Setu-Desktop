@@ -232,6 +232,16 @@ mod tests {
     }
 
     #[test]
+    fn the_fallback_daemon_name_is_the_sidecar_base_name() {
+        let exe_dir = Path::new("C:/apps/setu");
+        let path = resolve_daemon_path(None, exe_dir);
+        assert_eq!(
+            path.file_name().expect("file name").to_string_lossy(),
+            format!("setu-daemon{}", std::env::consts::EXE_SUFFIX)
+        );
+    }
+
+    #[test]
     fn resolve_relay_prefers_a_non_blank_runtime_value() {
         assert_eq!(
             resolve_relay(Some(" ws://relay ".into()), Some("wss://compile")),

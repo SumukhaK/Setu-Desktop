@@ -4,9 +4,13 @@
 //! `FAKE_ADB_SLEEP_MS`. When `FAKE_ADB_ARGS_FILE` is set, appends its argv
 //! (one argument per line) to that file.
 
+#[path = "console_probe.rs"]
+mod console_probe;
+
 use std::io::Write;
 
 fn main() {
+    console_probe::record_console_window();
     if let Some(path) = std::env::var_os("FAKE_ADB_ARGS_FILE") {
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)

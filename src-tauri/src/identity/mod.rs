@@ -38,16 +38,15 @@ pub fn http_client() -> Result<reqwest::Client, reqwest::Error> {
         .build()
 }
 
-/// `auth.set_token` result minus `token_id` crossing the bridge. No `Debug`.
-#[derive(Clone, PartialEq)]
+/// The `auth.set_token` fields the app uses. `token_id` is ignored so it never
+/// crosses the bridge (AD-11). No `Debug`.
 pub struct TokenInfo {
     pub subject: String,
     pub expires_at: String,
-    pub token_id: Option<String>,
 }
 
-/// Parse `{subject, token_id?, expires_at}`. A missing or empty subject or
-/// expiry is a malformed result.
+/// Parse `{subject, expires_at}` from an `auth.set_token` result. A missing or
+/// empty subject or expiry is a malformed result.
 pub fn parse_token_info(value: &serde_json::Value) -> Option<TokenInfo> {
     let subject = value.get("subject").and_then(serde_json::Value::as_str)?;
     let expires_at = value
@@ -56,14 +55,8 @@ pub fn parse_token_info(value: &serde_json::Value) -> Option<TokenInfo> {
     if subject.is_empty() || expires_at.is_empty() {
         return None;
     }
-    let token_id = value
-        .get("token_id")
-        .and_then(serde_json::Value::as_str)
-        .filter(|token_id| !token_id.is_empty())
-        .map(str::to_owned);
     Some(TokenInfo {
         subject: subject.to_owned(),
         expires_at: expires_at.to_owned(),
-        token_id,
     })
 }

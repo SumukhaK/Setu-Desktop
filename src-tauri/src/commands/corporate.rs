@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::commands::session::PendingConnect;
-use crate::daemon::{DaemonState, Supervisor};
+use crate::daemon::{CorporateFlags, DaemonConfig, DaemonState, Supervisor};
 use crate::events::parse_session_list;
 use crate::identity::profile::CorporateProfile;
 use crate::identity::rotation::{self, TickOutcome, TickRequest};
@@ -47,6 +47,30 @@ pub struct CorporateStatus {
     pub signed_in: Option<SignedIn>,
     pub needs_sign_in: bool,
     pub problem: Option<Problem>,
+    pub label: Option<String>,
+}
+
+/// The corporate daemon argv, built here so the flags are unit-testable.
+pub fn corporate_config(
+    daemon_path: PathBuf,
+    profile: &CorporateProfile,
+    saved_label: Option<String>,
+    computer_name: Option<String>,
+    identity_file: PathBuf,
+    adb_path: Option<PathBuf>,
+) -> DaemonConfig {
+    DaemonConfig {
+        daemon_path,
+        relay: profile.relay.clone(),
+        label: saved_label.or(computer_name),
+        adb_path,
+        relay_pin: Some(profile.relay_pin.clone()),
+        proxy: None,
+        corporate: Some(CorporateFlags {
+            identity_file,
+            policy_file: profile.policy_file.clone(),
+        }),
+    }
 }
 
 /// Effective mode: corporate only when the persisted choice has a valid
@@ -59,6 +83,7 @@ pub fn status(
     signed_in: Option<SignedIn>,
     needs_sign_in: bool,
     problem: Option<Problem>,
+    label: Option<String>,
 ) -> CorporateStatus {
     let configured = profile.is_some();
     let corporate = persisted == WorkspaceMode::Corporate && configured;
@@ -80,6 +105,7 @@ pub fn status(
         signed_in,
         needs_sign_in,
         problem,
+        label: if corporate { label } else { None },
     }
 }
 
@@ -233,6 +259,9 @@ pub struct SignInRequest<'a> {
     pub http: &'a reqwest::Client,
     pub browser: &'a dyn Browser,
     pub flight: &'a SignInFlight,
+    /// A listener the caller already bound for the redirect. Tests pass one to
+    /// remove the probe-then-bind race; production passes `None`.
+    pub listener: Option<std::net::TcpListener>,
 }
 
 /// Authorization Code + PKCE in the system browser, then the org token
@@ -262,12 +291,24 @@ pub async fn sign_in(request: SignInRequest<'_>) -> SignInResult {
     };
 
     // Bind before opening the browser: the redirect URI must match the
-    // registration, so there is no random-port fallback.
-    let listener =
-        match tokio::net::TcpListener::bind(("127.0.0.1", request.profile.redirect_port)).await {
+    // registration, so there is no random-port fallback. A caller that already
+    // bound the port hands its listener over instead.
+    let listener = match request.listener {
+        Some(listener) => match listener
+            .set_nonblocking(true)
+            .and_then(|()| tokio::net::TcpListener::from_std(listener))
+        {
             Ok(listener) => listener,
             Err(_) => return SignInResult::plain(SignInOutcome::PortUnavailable),
-        };
+        },
+        None => {
+            match tokio::net::TcpListener::bind(("127.0.0.1", request.profile.redirect_port)).await
+            {
+                Ok(listener) => listener,
+                Err(_) => return SignInResult::plain(SignInOutcome::PortUnavailable),
+            }
+        }
+    };
     let redirect_uri = format!(
         "http://127.0.0.1:{}/callback",
         request.profile.redirect_port

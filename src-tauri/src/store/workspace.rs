@@ -51,17 +51,7 @@ impl WorkspaceStore {
     /// Atomic, like the settings store.
     pub fn save(&self, mode: WorkspaceMode) -> io::Result<()> {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let temp = self.path.with_extension("json.tmp");
-        let mut out = std::fs::File::create(&temp)?;
-        serde_json::to_writer_pretty(&mut out, &File { version: 1, mode })
-            .map_err(io::Error::other)?;
-        out.sync_all()?;
-        drop(out);
-        std::fs::rename(&temp, &self.path)?;
-        Ok(())
+        super::write_json_atomic(&self.path, &File { version: 1, mode })
     }
 }
 

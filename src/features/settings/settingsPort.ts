@@ -20,6 +20,7 @@ export interface SettingsInput {
 
 export type ApplyOutcome =
   | { outcome: "applied" }
+  | { outcome: "relaunching" }
   | { outcome: "saved_for_next_start" }
   | { outcome: "saved_not_owned" }
   | { outcome: "invalid"; field: SettingsField; problem: Problem }

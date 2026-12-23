@@ -133,11 +133,6 @@ impl CorporateProfile {
             token_service_url: file.token_service_url,
         })
     }
-
-    /// `<state_dir>/identity.jwt`, the daemon's `--identity-file`.
-    pub fn identity_file(&self, state_dir: &Path) -> PathBuf {
-        state_dir.join("identity.jwt")
-    }
 }
 
 /// An absolute `https` URL, or `http` only on loopback for the fixture.

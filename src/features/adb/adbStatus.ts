@@ -56,7 +56,7 @@ export function attachmentLabel(attachment: Attachment): string {
     case "absent":
       return "ADB not attached";
     case "server_down":
-      return "ADB server isn't running";
+      return "ADB server isn't running. Connect ADB starts it.";
     case "unknown":
       return "Checking ADB…";
     case "other":
@@ -69,7 +69,7 @@ export function connectMessage(outcome: AdbConnectOutcome): string | null {
     case "connected":
       return null;
     case "missing":
-      return "Android Platform Tools (adb) weren't found. Install them or set SETU_ADB_PATH.";
+      return "Android Platform Tools (adb) weren't found. Install them with Android Studio's SDK Manager, or set SETU_ADB_PATH.";
     case "timed_out":
       return "adb connect didn't answer in 10 seconds. Try again.";
     case "not_loopback":

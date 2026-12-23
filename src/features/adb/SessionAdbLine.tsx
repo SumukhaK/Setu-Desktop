@@ -22,8 +22,7 @@ export function SessionAdbLine({
     port !== null &&
     session.adbAddr !== null &&
     attachment !== "attached" &&
-    attachment !== "unknown" &&
-    attachment !== "server_down";
+    attachment !== "unknown";
   const message = outcome === null ? null : connectMessage(outcome);
 
   async function connect() {

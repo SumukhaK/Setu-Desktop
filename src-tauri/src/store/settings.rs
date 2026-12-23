@@ -75,15 +75,6 @@ impl SettingsStore {
             relay_pin: settings.relay_pin.clone(),
             proxy: settings.proxy.clone(),
         };
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let temp = self.path.with_file_name("desktop-settings.json.tmp");
-        let mut out = std::fs::File::create(&temp)?;
-        serde_json::to_writer_pretty(&mut out, &file).map_err(io::Error::other)?;
-        out.sync_all()?;
-        drop(out);
-        std::fs::rename(&temp, &self.path)?;
-        Ok(())
+        super::write_json_atomic(&self.path, &file)
     }
 }

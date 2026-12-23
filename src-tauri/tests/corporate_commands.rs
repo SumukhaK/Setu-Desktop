@@ -5,7 +5,7 @@
 mod support;
 
 use std::net::{SocketAddr, TcpListener as StdTcpListener, TcpStream as StdTcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,9 +13,10 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::{json, Value};
 use setu_desktop::commands::corporate::{
-    apply_sign_in_outcome, ensure_settings_allowed, sign_in, status, validate_identity,
-    workspace_switch, Browser, BrowserUnavailable, CorporateStatus, IdentityState, Problem,
-    SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome, MANAGED_SETTINGS,
+    apply_sign_in_outcome, corporate_config, ensure_settings_allowed, sign_in, status,
+    validate_identity, workspace_switch, Browser, BrowserUnavailable, CorporateStatus,
+    IdentityState, Problem, SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome,
+    MANAGED_SETTINGS,
 };
 use setu_desktop::commands::session::connect_with_device;
 use setu_desktop::commands::PendingConnect;
@@ -34,13 +35,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
-
-fn free_port() -> u16 {
-    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind free port");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    port
-}
 
 fn pin() -> String {
     "0123456789abcdef".repeat(4)
@@ -368,9 +362,16 @@ fn set_token_ok(daemon: &FakeDaemon) {
 async fn sign_in_once(
     daemon: &FakeDaemon,
     cached_subject: Option<&str>,
-) -> (setu_desktop::commands::corporate::SignInResult, TempDir) {
+) -> (
+    setu_desktop::commands::corporate::SignInResult,
+    TempDir,
+    FakeIdp,
+    u16,
+) {
     let idp = FakeIdp::start(false).await;
-    let (profile, policy_dir) = profile(&idp, free_port());
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind redirect");
+    let redirect_port = listener.local_addr().expect("redirect addr").port();
+    let (profile, policy_dir) = profile(&idp, redirect_port);
     let dir = tempfile::tempdir().expect("identity dir");
     let identity_path = dir.path().join("identity.jwt");
     let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
@@ -387,12 +388,13 @@ async fn sign_in_once(
             http: &http,
             browser: &browser,
             flight: &flight,
+            listener: Some(listener),
         }),
     )
     .await
     .expect("sign-in finishes");
     drop(policy_dir);
-    (result, dir)
+    (result, dir, idp, redirect_port)
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +407,7 @@ async fn sign_in_success_reads_the_key_calls_set_token_once_and_writes_the_file(
     daemon.reply_with("identity.public_key", json!({ "public_key": "PUBLIC-KEY" }));
     set_token_ok(&daemon);
 
-    let (result, dir) = sign_in_once(&daemon, None).await;
+    let (result, dir, idp, redirect_port) = sign_in_once(&daemon, None).await;
     match &result.outcome {
         SignInOutcome::SignedIn {
             subject,
@@ -433,6 +435,19 @@ async fn sign_in_success_reads_the_key_calls_set_token_once_and_writes_the_file(
         requests.first().expect("first request")["method"],
         "identity.public_key"
     );
+    // The pre-bound test listener does not change the registered redirect URI:
+    // it still carries the profile's port.
+    let authorize = idp
+        .requests()
+        .into_iter()
+        .find(|request| request["path"] == "/authorize")
+        .expect("authorize request");
+    let redirect = query_value(authorize["query"].as_str().expect("query"), "redirect_uri")
+        .expect("redirect uri");
+    assert_eq!(
+        redirect,
+        format!("http://127.0.0.1:{redirect_port}/callback")
+    );
     // The refresh token is native-only: it never appears in the outcome JSON.
     assert!(result.refresh_token.is_some());
     let json = serde_json::to_string(&result.outcome).expect("json");
@@ -449,7 +464,7 @@ async fn an_expired_set_token_is_expired() {
         json!({ "code": -32016, "message": "expired" }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, None).await;
+    let (result, ..) = sign_in_once(&daemon, None).await;
     assert!(matches!(result.outcome, SignInOutcome::Expired));
 }
 
@@ -462,7 +477,7 @@ async fn an_invalid_set_token_with_no_cached_subject_is_invalid() {
         json!({ "code": -32015, "message": "invalid" }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, None).await;
+    let (result, ..) = sign_in_once(&daemon, None).await;
     assert!(matches!(result.outcome, SignInOutcome::InvalidToken));
     assert!(
         !daemon
@@ -491,7 +506,7 @@ async fn a_different_cached_subject_with_a_live_session_is_its_own_outcome() {
         }] }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, Some("bob")).await;
+    let (result, ..) = sign_in_once(&daemon, Some("bob")).await;
     assert!(matches!(result.outcome, SignInOutcome::DifferentSubject));
 }
 
@@ -513,7 +528,7 @@ async fn an_invalid_token_with_a_live_session_but_no_cached_subject_stays_invali
         }] }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, Some("")).await;
+    let (result, ..) = sign_in_once(&daemon, Some("")).await;
     assert!(matches!(result.outcome, SignInOutcome::InvalidToken));
 }
 
@@ -526,7 +541,7 @@ async fn an_internal_daemon_error_is_daemon_error() {
         json!({ "code": -32603, "message": "internal" }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, None).await;
+    let (result, ..) = sign_in_once(&daemon, None).await;
     assert!(matches!(result.outcome, SignInOutcome::DaemonError));
 }
 
@@ -543,7 +558,7 @@ async fn a_failed_session_list_during_the_check_is_daemon_unavailable() {
         json!({ "code": -32011, "message": "unavailable" }),
     );
 
-    let (result, _dir) = sign_in_once(&daemon, Some("bob")).await;
+    let (result, ..) = sign_in_once(&daemon, Some("bob")).await;
     assert!(matches!(result.outcome, SignInOutcome::DaemonUnavailable));
 }
 
@@ -553,7 +568,9 @@ async fn a_second_sign_in_is_in_progress() {
     let flight = SignInFlight::default();
     let _guard = flight.try_begin().expect("first claim");
     let idp = FakeIdp::start(false).await;
-    let (profile, _policy) = profile(&idp, free_port());
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind redirect");
+    let redirect_port = listener.local_addr().expect("redirect addr").port();
+    let (profile, _policy) = profile(&idp, redirect_port);
     let dir = tempfile::tempdir().expect("identity dir");
     let (client, _notifications) = RpcClient::connect(daemon.addr()).await.expect("client");
     let http = identity::http_client().expect("http");
@@ -566,6 +583,7 @@ async fn a_second_sign_in_is_in_progress() {
         http: &http,
         browser: &browser,
         flight: &flight,
+        listener: Some(listener),
     })
     .await;
     assert!(matches!(result.outcome, SignInOutcome::InProgress));
@@ -823,6 +841,55 @@ async fn stopping_after_an_attached_switch_leaves_the_daemon_reachable() {
     assert_eq!(probe["public_key"], "STILL-ALIVE");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_state_published_before_a_subscriber_is_kept() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply_with("auth", json!({ "ok": true }));
+    let app_data = tempfile::tempdir().expect("app data");
+    let state = Workspace::Solo.state_dir(app_data.path());
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::write(state.join("daemon.token"), "ipc-token").expect("token");
+    write_attach_record(
+        &state,
+        &AttachRecord {
+            listen: daemon.addr(),
+            pid: 4321,
+            version: "1.1.0".into(),
+        },
+    )
+    .expect("record");
+
+    let config = DaemonConfig {
+        daemon_path: PathBuf::from("setu-daemon"),
+        relay: "127.0.0.1:7000".into(),
+        label: None,
+        adb_path: None,
+        relay_pin: None,
+        proxy: None,
+        corporate: None,
+    };
+    let supervisor = Supervisor::start(
+        Workspace::Solo,
+        app_data.path().to_path_buf(),
+        config,
+        SupervisorOptions {
+            ready_timeout: Duration::from_secs(5),
+            backoff_base: Duration::from_millis(20),
+            backoff_max: Duration::from_millis(60),
+        },
+    );
+    // Deliberately no subscriber yet: the supervisor publishes Ready (and then
+    // Stopped on stop) with zero receivers, the window the parallel flake hit.
+    daemon.wait_for_requests(1).await;
+    supervisor.stop().await;
+
+    let states = supervisor.subscribe();
+    assert!(
+        matches!(*states.borrow(), DaemonState::Stopped),
+        "the supervisor dropped a state published with no subscribers"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Status and rotation.
 // ---------------------------------------------------------------------------
@@ -838,6 +905,7 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         None,
         false,
         None,
+        None,
     );
     assert!(configured.configured);
     assert_eq!(configured.mode, WorkspaceMode::Corporate);
@@ -847,8 +915,17 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         Some("relay.northstar.example:7000")
     );
     assert!(configured.starting);
+    assert_eq!(configured.label, None);
 
-    let missing = status(None, WorkspaceMode::Corporate, false, None, false, None);
+    let missing = status(
+        None,
+        WorkspaceMode::Corporate,
+        false,
+        None,
+        false,
+        None,
+        None,
+    );
     assert_eq!(missing.mode, WorkspaceMode::Solo);
     assert!(!missing.configured);
     assert_eq!(missing.problem, Some(Problem::Profile));
@@ -860,11 +937,127 @@ async fn the_status_reports_configuration_and_the_missing_profile_problem() {
         None,
         false,
         None,
+        Some("Lab Mac".into()),
     );
     assert_eq!(solo.mode, WorkspaceMode::Solo);
     assert!(solo.configured);
     assert_eq!(solo.problem, None);
+    assert_eq!(solo.label, None, "Solo never reports a corporate label");
     let _: CorporateStatus = solo;
+}
+
+#[test]
+fn the_status_serializes_the_corporate_label_and_hides_it_in_solo() {
+    let profile = config_profile();
+    let corporate = status(
+        Some(&profile),
+        WorkspaceMode::Corporate,
+        true,
+        None,
+        false,
+        None,
+        Some("Lab Mac".into()),
+    );
+    assert_eq!(corporate.label.as_deref(), Some("Lab Mac"));
+    let json = serde_json::to_value(&corporate).expect("status serializes");
+    assert_eq!(json["label"], "Lab Mac");
+
+    let solo = status(
+        Some(&profile),
+        WorkspaceMode::Solo,
+        false,
+        None,
+        false,
+        None,
+        Some("Lab Mac".into()),
+    );
+    let json = serde_json::to_value(&solo).expect("status serializes");
+    assert_eq!(json["label"], serde_json::Value::Null);
+}
+
+#[test]
+fn corporate_config_uses_the_saved_label_then_the_computer_name() {
+    let profile = config_profile();
+    let identity = PathBuf::from("corporate").join("identity.jwt");
+    let config = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        Some("Lab Mac".into()),
+        Some("HOST-NAME".into()),
+        identity.clone(),
+        None,
+    );
+    assert_eq!(config.relay, profile.relay);
+    assert_eq!(config.label.as_deref(), Some("Lab Mac"));
+    assert_eq!(
+        config.relay_pin.as_deref(),
+        Some(profile.relay_pin.as_str())
+    );
+    assert!(config.proxy.is_none());
+    assert!(config.adb_path.is_none());
+    let corporate = config.corporate.as_ref().expect("corporate flags");
+    assert_eq!(corporate.identity_file, identity);
+    assert_eq!(corporate.policy_file, profile.policy_file);
+
+    let args = config.to_args(Path::new("state"));
+    let label_at = args
+        .iter()
+        .position(|arg| arg == "--label")
+        .expect("--label");
+    assert_eq!(args[label_at + 1].to_string_lossy(), "Lab Mac");
+    for flag in [
+        "--relay",
+        "--relay-pin",
+        "--mode",
+        "--identity-file",
+        "--policy",
+    ] {
+        assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+    }
+
+    let fallback = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        None,
+        Some("HOST-NAME".into()),
+        identity.clone(),
+        None,
+    );
+    assert_eq!(fallback.label.as_deref(), Some("HOST-NAME"));
+
+    let bare = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        None,
+        None,
+        identity,
+        Some("sdk/adb".into()),
+    );
+    assert_eq!(bare.adb_path.as_deref(), Some(Path::new("sdk/adb")));
+    assert_eq!(bare.label, None);
+    assert!(
+        !bare
+            .to_args(Path::new("state"))
+            .iter()
+            .any(|arg| arg == "--label"),
+        "no --label when both sources are absent"
+    );
+}
+
+fn config_profile() -> CorporateProfile {
+    CorporateProfile {
+        org: "Northstar QA".into(),
+        org_slug: "northstar-qa".into(),
+        relay: "wss://relay.northstar.example:7000".into(),
+        relay_pin: pin(),
+        policy_file: PathBuf::from("policy.json"),
+        authorization_endpoint: "https://idp.northstar.example/authorize".into(),
+        token_endpoint: "https://idp.northstar.example/token".into(),
+        client_id: "setu-desktop".into(),
+        scopes: vec!["openid".into(), "profile".into()],
+        redirect_port: 45871,
+        token_service_url: "https://idp.northstar.example/token-service".into(),
+    }
 }
 
 #[test]

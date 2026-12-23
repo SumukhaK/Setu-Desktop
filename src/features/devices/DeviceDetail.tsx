@@ -1,6 +1,10 @@
 import { useState } from "react";
 
-import { connectMessage, forgetMessage } from "./devicesPort";
+import { RecoveryPanel } from "../corporate/RecoveryPanel";
+import type { Recovery } from "../corporate/endStates";
+import { recoveryOf } from "../corporate/endStates";
+import type { WorkspaceMode } from "../corporate/corporatePort";
+import { forgetMessage } from "./devicesPort";
 import type { DeviceRow, DevicesPort } from "./devicesPort";
 
 const FORGET_COPY =
@@ -11,16 +15,22 @@ export function DeviceDetail({
   connected,
   port,
   onChanged,
+  canForget = true,
+  mode = "solo",
+  onSignIn,
 }: {
-  device: DeviceRow;
+  device: Pick<DeviceRow, "device_id" | "nickname">;
   connected: boolean;
   port: DevicesPort;
   onChanged: () => void;
+  canForget?: boolean;
+  mode?: WorkspaceMode;
+  onSignIn?: () => void;
 }) {
   const [nickname, setNickname] = useState(device.nickname ?? "");
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
-  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectRecovery, setConnectRecovery] = useState<Recovery | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [forgetError, setForgetError] = useState<string | null>(null);
@@ -43,16 +53,16 @@ export function DeviceDetail({
 
   async function connect() {
     setConnecting(true);
-    setConnectError(null);
+    setConnectRecovery(null);
     try {
       const outcome = await port.connect(device.device_id);
       if (outcome.outcome === "connected") {
         onChanged();
       } else {
-        setConnectError(connectMessage(outcome));
+        setConnectRecovery(recoveryOf(outcome, mode));
       }
     } catch {
-      setConnectError("Couldn't connect. Try again.");
+      setConnectRecovery({ message: "Couldn't connect. Try again.", action: null });
     } finally {
       setConnecting(false);
     }
@@ -129,13 +139,9 @@ export function DeviceDetail({
           Connect
         </button>
       )}
-      {connectError !== null && (
-        <p role="alert" className="notice">
-          {connectError}
-        </p>
-      )}
+      {connectRecovery !== null && <RecoveryPanel recovery={connectRecovery} onSignIn={onSignIn} />}
 
-      {!confirming && (
+      {canForget && !confirming && (
         <button
           type="button"
           className="button quiet danger"
@@ -146,7 +152,7 @@ export function DeviceDetail({
           Forget device
         </button>
       )}
-      {confirming && (
+      {canForget && confirming && (
         <>
           <p>{FORGET_COPY}</p>
           <button

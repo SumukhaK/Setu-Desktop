@@ -16,7 +16,9 @@ use tokio::time::timeout;
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-struct FakeEnv(#[allow(dead_code)] MutexGuard<'static, ()>);
+struct FakeEnv {
+    _lock: MutexGuard<'static, ()>,
+}
 
 impl Drop for FakeEnv {
     fn drop(&mut self) {
@@ -27,7 +29,9 @@ impl Drop for FakeEnv {
 }
 
 fn lock_env() -> FakeEnv {
-    FakeEnv(ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner))
+    FakeEnv {
+        _lock: ENV_LOCK.lock().unwrap_or_else(PoisonError::into_inner),
+    }
 }
 
 fn fake_daemon_path() -> PathBuf {
@@ -276,8 +280,10 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         Some("127.0.0.1:7000".into()),
         &settings,
         Some("machine".into()),
+        Some("sdk/adb".into()),
     )
     .expect("configured");
+    assert_eq!(config.adb_path.as_deref(), Some(Path::new("sdk/adb")));
     assert_eq!(config.relay, "wss://relay.example.test");
     assert_eq!(config.label.as_deref(), Some("Work laptop"));
     let tmp = tempfile::tempdir().unwrap();
@@ -297,6 +303,7 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         fake_daemon_path(),
         None,
         &ConnectionSettings::default(),
+        None,
         None
     )
     .is_none());
@@ -305,6 +312,7 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         Some("127.0.0.1:7000".into()),
         &ConnectionSettings::default(),
         Some("machine".into()),
+        None,
     )
     .expect("fallback relay");
     assert_eq!(fallback_label.label.as_deref(), Some("machine"));
@@ -365,7 +373,7 @@ fn pin_saved_for_the_built_in_wss_relay_survives_a_restart() {
 }
 
 #[tokio::test]
-async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
+async fn without_a_supervisor_apply_relaunches_once_a_relay_is_known() {
     let tmp = tempfile::tempdir().unwrap();
     let state = Workspace::Solo.state_dir(tmp.path());
     let store = SettingsStore::new(&state);
@@ -376,6 +384,7 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
         &input("", "ftp://x", "", ""),
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
+        None,
         None,
     )
     .await;
@@ -395,10 +404,25 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
         None,
+        None,
     )
     .await;
-    assert_eq!(saved, ApplyOutcome::SavedForNextStart);
+    assert_eq!(saved, ApplyOutcome::Relaunching);
     assert_eq!(store.load(None).label.as_deref(), Some("Desk"));
+
+    // Still no relay anywhere: a restart would change nothing.
+    let no_relay = apply_settings(
+        &store,
+        None,
+        &input("Bench", "", "", ""),
+        None,
+        fake_daemon_path(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(no_relay, ApplyOutcome::SavedForNextStart);
+    assert_eq!(store.load(None).label.as_deref(), Some("Bench"));
 }
 
 #[tokio::test]
@@ -423,6 +447,7 @@ async fn applying_restarts_an_owned_daemon_with_the_new_argv() {
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
         None,
+        None,
     )
     .await;
     assert_eq!(outcome, ApplyOutcome::Applied);
@@ -439,6 +464,35 @@ async fn applying_restarts_an_owned_daemon_with_the_new_argv() {
     assert!(has_pair(&second, "--relay", "wss://relay.example.test"));
 
     supervisor.stop().await;
+}
+
+#[tokio::test]
+async fn clearing_the_relay_stops_the_owned_daemon_and_relaunches() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let state = Workspace::Solo.state_dir(&app_data);
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    wait_ready(&mut rx).await;
+
+    let store = SettingsStore::new(&state);
+    let outcome = apply_settings(
+        &store,
+        Some(&supervisor),
+        &empty(),
+        None,
+        fake_daemon_path(),
+        None,
+        None,
+    )
+    .await;
+    let stopped = matches!(&*rx.borrow(), DaemonState::Stopped);
+    supervisor.stop().await;
+
+    assert_eq!(outcome, ApplyOutcome::Relaunching);
+    assert!(stopped, "the old relay's daemon must not keep running");
+    assert!(store.load(None).relay.is_none());
 }
 
 #[tokio::test]
@@ -470,6 +524,7 @@ async fn an_attached_daemon_is_saved_not_restarted() {
         &input("Renamed", "wss://relay.example.test", "", ""),
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
+        None,
         None,
     )
     .await;

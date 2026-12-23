@@ -21,6 +21,7 @@ import type { DaemonPort } from "./daemon/status";
 import type { AdbPort } from "./features/adb/adbStatus";
 import { useAdbStatus } from "./features/adb/useAdbStatus";
 import type { DevicesPort } from "./features/devices/devicesPort";
+import type { PresencePort } from "./features/devices/presencePort";
 import type { AuditPort } from "./features/audit/auditPort";
 import type { DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { SettingsPort } from "./features/settings/settingsPort";
@@ -29,6 +30,7 @@ import type { PairAdbPort } from "./features/pair-adb/pairAdbPort";
 import type { SessionPort } from "./features/session/sessionPort";
 import { systemClock } from "./state/clock";
 import type { Clock } from "./state/clock";
+import { endedKey } from "./state/sessionStore";
 import { useSessions } from "./state/useSessions";
 import type { SessionHubPort } from "./state/useSessions";
 
@@ -47,6 +49,7 @@ export function App({
   clipboard,
   clock = systemClock,
   devicesPort,
+  presencePort,
   windowPort,
   diagnosticsPort,
   settingsPort,
@@ -63,6 +66,7 @@ export function App({
   clipboard?: { writeText(s: string): Promise<void> };
   clock?: Clock;
   devicesPort?: DevicesPort;
+  presencePort?: PresencePort;
   windowPort?: WindowPort;
   diagnosticsPort?: DiagnosticsPort;
   settingsPort?: SettingsPort;
@@ -98,7 +102,7 @@ export function App({
   const corporateMode = mode === "corporate";
   const org = corporateStatus?.org ?? null;
   const items: Page[] = ["workspace"];
-  if (devicesPort !== undefined && !corporateMode) {
+  if (devicesPort !== undefined && (!corporateMode || presencePort !== undefined)) {
     items.push("devices");
   }
   if (auditPort !== undefined) {
@@ -111,10 +115,7 @@ export function App({
     items.push("settings");
   }
   const endedNotices = sessions.ended.filter(
-    (session) =>
-      session.reason !== "closed" &&
-      !dismissedEnded.has(session.sessionId) &&
-      (session.deviceId === null || !live.some((active) => active.deviceId === session.deviceId)),
+    (session) => session.reason !== "closed" && !dismissedEnded.has(endedKey(session)),
   );
 
   useEffect(() => {
@@ -364,11 +365,12 @@ export function App({
           pairDraft={pairDraft}
           onPairDraftChange={setPairDraft}
           ended={endedNotices}
-          onDismissEnded={(sessionId) => {
-            setDismissedEnded((current) => new Set(current).add(sessionId));
+          onDismissEnded={(session) => {
+            setDismissedEnded((current) => new Set(current).add(endedKey(session)));
           }}
           reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
           mode={mode}
+          label={corporateStatus?.label ?? null}
           org={org}
           relay={corporateStatus?.relay ?? null}
           starting={corporateStatus?.starting ?? false}
@@ -379,6 +381,13 @@ export function App({
           signInBusy={signingIn}
           tokenRejected={tokenRejected}
           onSignIn={corporate === undefined ? undefined : signIn}
+          onOpenSettings={
+            items.includes("settings")
+              ? () => {
+                  setPage("settings");
+                }
+              : undefined
+          }
           onMoveToTray={
             windowPort === undefined
               ? undefined
@@ -389,7 +398,15 @@ export function App({
         />
       ) : page === "devices" ? (
         devicesPort !== undefined ? (
-          <DevicesPage port={devicesPort} liveDeviceIds={live.map((session) => session.deviceId)} />
+          <DevicesPage
+            mode={mode}
+            port={devicesPort}
+            presencePort={presencePort}
+            clock={clock}
+            epoch={sessions.epoch}
+            liveDeviceIds={live.map((session) => session.deviceId)}
+            onSignIn={corporateMode ? signIn : undefined}
+          />
         ) : null
       ) : page === "audit" && auditPort !== undefined ? (
         <AuditPage port={auditPort} />

@@ -10,6 +10,7 @@ import type {
   ListOutcome,
   NicknameOutcome,
 } from "./features/devices/devicesPort";
+import type { PresenceOutcome, PresencePort } from "./features/devices/presencePort";
 import type { AdbPort } from "./features/adb/adbStatus";
 import type { DoctorOutcome, DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { AuditOutcome, AuditPort } from "./features/audit/auditPort";
@@ -67,6 +68,14 @@ function fakeDevicesPort(): DevicesPort {
     ),
     cancelConnect: vi.fn(() => Promise.resolve(true)),
   };
+}
+
+function fakePresencePort() {
+  const presence = vi.fn((): Promise<PresenceOutcome> =>
+    Promise.resolve({ outcome: "listed", devices: [] }),
+  );
+  const port: PresencePort = { presence };
+  return { port, presence };
 }
 
 function fakeHub() {
@@ -155,7 +164,7 @@ describe("App", () => {
 
     expect(await screen.findByText("1 live session")).toBeInTheDocument();
     expect(
-      await screen.findByText("127.0.0.1:41377 · ADB server isn't running"),
+      await screen.findByText("127.0.0.1:41377 · ADB server isn't running. Connect ADB starts it."),
     ).toBeInTheDocument();
   });
 
@@ -533,6 +542,46 @@ describe("App end states and Reconnect (UK-03)", () => {
     expect(await screen.findByRole("article")).toBeInTheDocument();
   });
 
+  it("does not bring an old phone-side end back after a later Disconnect (BF-06)", async () => {
+    const { hub, push } = fakeHub();
+    render(<App port={daemonPort} hubPort={hub} devicesPort={fakeDevicesPort()} />);
+    pushSnapshot(push);
+    pushEvent(push, peerClosed("ended_on_device"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    pushEvent(push, {
+      type: "session_up",
+      session: "s2",
+      addr: "127.0.0.1:41378",
+      device_id: "dev-1",
+    });
+    expect(await screen.findByRole("article")).toBeInTheDocument();
+    pushEvent(push, { type: "session_down", session: "s2", abnormal: false });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("article")).toBeNull();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a dismissal does not hide a later session that reuses the id (BF-06)", async () => {
+    let now = 0;
+    const clock = { now: () => now };
+    const { hub, push } = fakeHub();
+    render(<App port={daemonPort} hubPort={hub} clock={clock} />);
+    pushSnapshot(push);
+    pushEvent(push, peerClosed("User ended"));
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // A restarted daemon counts sessions from s1 again.
+    now = 1000;
+    pushSnapshot(push);
+    expect(await screen.findByRole("article")).toBeInTheDocument();
+    pushEvent(push, peerClosed("Second end"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reason: Second end");
+  });
+
   it("keeps a dismissed notice hidden after a Devices round trip", async () => {
     const { hub, push } = fakeHub();
     render(<App port={daemonPort} hubPort={hub} devicesPort={fakeDevicesPort()} />);
@@ -850,6 +899,52 @@ describe("App settings (DT-12)", () => {
   });
 });
 
+describe("App first run without a relay (BF-05)", () => {
+  it("leads to Settings and blocks pairing until a relay is set", async () => {
+    const port: DaemonPort = {
+      current: () => Promise.resolve({ state: "not_configured" }),
+      subscribe: () => Promise.resolve(() => undefined),
+    };
+    render(
+      <App
+        port={port}
+        hubPort={hubPort}
+        pairPort={pairPort}
+        settingsPort={{
+          get: vi.fn(() => new Promise<SettingsView>(() => undefined)),
+          apply: vi.fn(),
+        }}
+      />,
+    );
+
+    const open = await screen.findByRole("button", { name: "Open Settings" });
+    expect(screen.getByRole("button", { name: "Pair new device" })).toBeDisabled();
+
+    fireEvent.click(open);
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+  });
+
+  it("shows no relay card once the service is configured", async () => {
+    const port: DaemonPort = {
+      current: () =>
+        Promise.resolve({ state: "ready", version: "1.1.0", attached: false, generation: 1 }),
+      subscribe: () => Promise.resolve(() => undefined),
+    };
+    render(
+      <App
+        port={port}
+        hubPort={hubPort}
+        pairPort={pairPort}
+        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+      />,
+    );
+
+    expect(await screen.findByText("Setu service ready · v1.1.0")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pair new device" })).toBeEnabled();
+  });
+});
+
 describe("App audit log (DT-13)", () => {
   it("adds Audit log between Devices and Diagnostics only with an auditPort", async () => {
     const status = vi.fn((): Promise<AuditOutcome> =>
@@ -906,6 +1001,10 @@ describe("App audit log (DT-13)", () => {
 });
 
 describe("App corporate workspace (DT-14)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const solo: CorporateStatus = {
     configured: false,
     mode: "solo",
@@ -915,6 +1014,7 @@ describe("App corporate workspace (DT-14)", () => {
     signed_in: null,
     needs_sign_in: false,
     problem: null,
+    label: null,
   };
   const signedOut: CorporateStatus = {
     configured: true,
@@ -925,6 +1025,7 @@ describe("App corporate workspace (DT-14)", () => {
     signed_in: null,
     needs_sign_in: false,
     problem: null,
+    label: null,
   };
   const signedIn: CorporateStatus = {
     ...signedOut,
@@ -995,8 +1096,9 @@ describe("App corporate workspace (DT-14)", () => {
     expect(screen.getByText("This computer · Solo · Local-first")).toBeInTheDocument();
   });
 
-  it("shows the sign-in card in corporate and hides Settings, Devices and pairing", () => {
+  it("shows the sign-in card and opens the corporate directory from the rail", async () => {
     const { port } = fakeCorporate(signedOut);
+    const presence = fakePresencePort();
     render(
       <App
         port={daemonPort}
@@ -1004,6 +1106,7 @@ describe("App corporate workspace (DT-14)", () => {
         corporate={port}
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
+        presencePort={presence.port}
         settingsPort={{ get: vi.fn(), apply: vi.fn() }}
         diagnosticsPort={{ run: vi.fn() }}
         auditPort={{ status: vi.fn(), export: vi.fn() }}
@@ -1014,16 +1117,37 @@ describe("App corporate workspace (DT-14)", () => {
       screen.getByRole("heading", { name: "Sign in with your organization" }),
     ).toBeInTheDocument();
     expect(screen.getByText("This computer · Northstar QA · Corporate policy")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
     expect(
-      screen.getByText(
-        "Device access is managed by your organization. The directory arrives in DT-15.",
-      ),
+      screen.getByText("Device access is managed by your organization. Open Devices to connect."),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
     expect(screen.getByRole("button", { name: "Audit log" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Devices" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Organization devices" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Your organization hasn't granted you any devices."),
+    ).toBeInTheDocument();
+    expect(presence.presence).toHaveBeenCalled();
+  });
+
+  it("keeps Devices hidden in corporate without a presence port", () => {
+    const { port } = fakeCorporate(signedOut);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={signedOut}
+        devicesPort={fakeDevicesPort()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Devices" })).toBeNull();
   });
 
   it("shows the signed-in subject and expiry, and updates on token_updated", async () => {
@@ -1152,6 +1276,73 @@ describe("App corporate workspace (DT-14)", () => {
       await screen.findByText("End your live sessions before switching workspaces."),
     ).toBeInTheDocument();
     expect(switchMock).toHaveBeenCalledWith("solo");
+  });
+
+  it("shows the corporate label read-only and omits it without one", () => {
+    const labeled: CorporateStatus = { ...signedIn, label: "Design Studio" };
+    const { port } = fakeCorporate(labeled);
+    const { unmount } = render(
+      <App port={daemonPort} hubPort={hubPort} corporate={port} initialCorporate={labeled} />,
+    );
+    expect(
+      screen.getByText("Phones see this computer as “Design Studio” (unverified)."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /label/i })).toBeNull();
+    unmount();
+
+    const { port: unlabeled } = fakeCorporate(signedOut);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={unlabeled}
+        initialCorporate={signedOut}
+      />,
+    );
+    expect(screen.queryByText(/Phones see this computer as/)).toBeNull();
+  });
+
+  it("Solo never shows the corporate label line", () => {
+    const { port } = fakeCorporate(solo);
+    render(<App port={daemonPort} hubPort={hubPort} corporate={port} initialCorporate={solo} />);
+    expect(screen.queryByText(/Phones see this computer as/)).toBeNull();
+  });
+
+  it("P13: shows the credential expiry but never a session countdown or warning", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    const soon: CorporateStatus = {
+      ...signedOut,
+      signed_in: {
+        subject: "alice",
+        expires_at: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+      },
+    };
+    const corporate = fakeCorporate(soon);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={soon}
+      />,
+    );
+    await act(async () => {
+      await corporate.statusReady;
+      await corporate.tokenReady;
+    });
+
+    expect(screen.getByText(/Signed in as alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/minutes? left/i)).toBeNull();
+    expect(screen.queryByText(/time limit/i)).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(5 * 60 * 1000);
+    });
+    expect(screen.getByText(/Signed in as alice/)).toBeInTheDocument();
+    expect(screen.queryByText(/minutes? left/i)).toBeNull();
+    expect(screen.queryByText(/time limit/i)).toBeNull();
   });
 
   it("never renders a token, OIDC token or auth URL", () => {
