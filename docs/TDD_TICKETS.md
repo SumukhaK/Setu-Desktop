@@ -453,7 +453,7 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 
 ### BF-05 · First run without a relay is a dead end
 - **Found:** same audit. An installer built without `SETU_RELAY_URL` opens on "No relay configured" with no way forward on the page, and **Pair new device** can only fail. After the user finds Settings and saves a relay, nothing starts until they quit from the tray and open Setu again.
-- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost).
+- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost). Pairing dialog, seen in the same run: focus the code field on open and submit with Enter.
 - **Tests first:** the link and the disabled button; the apply outcome for no supervisor with and without an effective relay.
 
 ## 6. Setu-mobile tickets (in order)

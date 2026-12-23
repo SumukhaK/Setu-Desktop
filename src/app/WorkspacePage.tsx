@@ -149,15 +149,17 @@ export function WorkspacePage({
       )}
       <StatusStrip status={daemon} />
       {noRelay && onOpenSettings !== undefined && (
-        <section className="card standard-card">
+        <section className="card standard-card relay-card">
           <h2>Add a relay to get started</h2>
           <p>
             Setu reaches your phone through a relay. Use the same relay address on this computer and
             on the phone.
           </p>
-          <button type="button" className="button primary" onClick={onOpenSettings}>
-            Open Settings
-          </button>
+          <div className="button-row">
+            <button type="button" className="button primary" onClick={onOpenSettings}>
+              Open Settings
+            </button>
+          </div>
         </section>
       )}
       {corporate && signedIn === null && onSignIn !== undefined && (
