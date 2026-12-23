@@ -74,6 +74,17 @@ fn invalid(field: SettingsField, problem: Problem) -> Invalid {
     Invalid { field, problem }
 }
 
+fn validate_label(value: &str) -> Result<Option<String>, Invalid> {
+    let label = value.trim();
+    if label.chars().count() > 64 {
+        return Err(invalid(SettingsField::Label, Problem::TooLong));
+    }
+    if label.chars().any(char::is_control) {
+        return Err(invalid(SettingsField::Label, Problem::Format));
+    }
+    Ok((!label.is_empty()).then(|| label.to_owned()))
+}
+
 fn validate_proxy(value: &str) -> Result<Option<String>, Invalid> {
     if value.is_empty() {
         return Ok(None);
@@ -105,18 +116,7 @@ pub fn validate(
     input: &SettingsInput,
     fallback_relay: Option<&str>,
 ) -> Result<ConnectionSettings, Invalid> {
-    let label = input.label.trim();
-    if label.chars().count() > 64 {
-        return Err(invalid(SettingsField::Label, Problem::TooLong));
-    }
-    if label.chars().any(char::is_control) {
-        return Err(invalid(SettingsField::Label, Problem::Format));
-    }
-    let label = if label.is_empty() {
-        None
-    } else {
-        Some(label.to_owned())
-    };
+    let label = validate_label(&input.label)?;
 
     let relay = validate_relay(input.relay.trim()).map_err(|problem| {
         invalid(
@@ -237,6 +237,43 @@ pub async fn apply_settings(
         return ApplyOutcome::Relaunching;
     };
     match supervisor.restart_with(config).await {
+        RestartOutcome::Restarting => ApplyOutcome::Applied,
+        RestartOutcome::NotOwned => ApplyOutcome::SavedNotOwned,
+    }
+}
+
+/// Corporate: only the computer name is the user's to change. The Solo
+/// connection values in the same file are kept as they are.
+pub async fn apply_label(
+    store: &SettingsStore,
+    supervisor: &Supervisor,
+    label: &str,
+    fallback_relay: Option<&str>,
+    config_for: impl FnOnce(Option<String>) -> DaemonConfig,
+) -> ApplyOutcome {
+    let label = match validate_label(label) {
+        Ok(label) => label,
+        Err(error) => {
+            return ApplyOutcome::Invalid {
+                field: error.field,
+                problem: error.problem,
+            }
+        }
+    };
+    let mut settings = store.load(fallback_relay);
+    settings.label.clone_from(&label);
+    if store.save(&settings).is_err() {
+        return ApplyOutcome::SaveFailed;
+    }
+    if matches!(
+        &*supervisor.subscribe().borrow(),
+        DaemonState::Ready { attached: true, .. }
+    ) {
+        return ApplyOutcome::SavedNotOwned;
+    }
+    let client = current_client(supervisor);
+    let _ = tokio::time::timeout(Duration::from_secs(5), end_all_sessions(client)).await;
+    match supervisor.restart_with(config_for(label)).await {
         RestartOutcome::Restarting => ApplyOutcome::Applied,
         RestartOutcome::NotOwned => ApplyOutcome::SavedNotOwned,
     }

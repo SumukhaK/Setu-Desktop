@@ -13,9 +13,10 @@ use std::time::Duration;
 use base64::Engine;
 use serde_json::{json, Value};
 use setu_desktop::commands::corporate::{
-    apply_sign_in_outcome, corporate_config, ensure_settings_allowed, sign_in, status,
-    validate_identity, workspace_switch, Browser, BrowserUnavailable, CorporateStatus,
-    IdentityState, Problem, SignInFlight, SignInOutcome, SignInRequest, SignedIn, SwitchOutcome,
+    apply_sign_in_outcome, corporate_config, ensure_settings_allowed, sign_in, sign_out,
+    start_rotation, status, validate_identity, workspace_switch, Browser, BrowserUnavailable,
+    CorporateStatus, IdentityState, Problem, RotationHandle, RotationUpdate, SignInFlight,
+    SignInOutcome, SignInRequest, SignOutOutcome, SignOutRequest, SignedIn, SwitchOutcome,
     MANAGED_SETTINGS,
 };
 use setu_desktop::commands::session::connect_with_device;
@@ -735,6 +736,22 @@ async fn a_failed_session_list_does_not_switch() {
 }
 
 #[tokio::test]
+async fn a_switch_without_a_running_service_goes_ahead() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = WorkspaceStore::new(dir.path());
+    let outcome = workspace_switch(
+        None,
+        &PendingConnect::default(),
+        false,
+        &store,
+        WorkspaceMode::Corporate,
+    )
+    .await;
+    assert_eq!(outcome, SwitchOutcome::Restarting { attached: false });
+    assert_eq!(store.load(), WorkspaceMode::Corporate);
+}
+
+#[tokio::test]
 async fn a_clear_switch_persists_and_reports_the_attachment() {
     let daemon = FakeDaemon::start().await;
     daemon.reply_with("session.list", session_list(0));
@@ -1279,4 +1296,203 @@ async fn the_fake_daemon_notification_helpers_are_available() {
     daemon.notify("event", json!({ "type": "listening" })).await;
     daemon.send_raw(b"\n").await;
     daemon.close().await;
+}
+
+// ---------------------------------------------------------------------------
+// Sign-out.
+// ---------------------------------------------------------------------------
+
+fn corporate_daemon(identity_file: &Path) -> DaemonConfig {
+    corporate_config(
+        PathBuf::from(env!("CARGO_BIN_EXE_fake-setu-daemon")),
+        &config_profile(),
+        None,
+        None,
+        identity_file.to_path_buf(),
+        None,
+    )
+}
+
+fn quick_options() -> SupervisorOptions {
+    SupervisorOptions {
+        ready_timeout: Duration::from_secs(5),
+        backoff_base: Duration::from_millis(20),
+        backoff_max: Duration::from_millis(60),
+    }
+}
+
+async fn ready_above(supervisor: &Supervisor, above: u64) -> u64 {
+    let mut states = supervisor.subscribe();
+    let state = tokio::time::timeout(
+        TEST_TIMEOUT,
+        states.wait_for(
+            |state| matches!(state, DaemonState::Ready { generation, .. } if *generation > above),
+        ),
+    )
+    .await
+    .expect("Ready in time")
+    .expect("supervisor alive");
+    match &*state {
+        DaemonState::Ready { generation, .. } => *generation,
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_empties_the_identity_file_and_restarts_the_daemon() {
+    let app_data = tempfile::tempdir().expect("app data");
+    let identity = app_data.path().join("identity.jwt");
+    token_file::write(&identity, "SETU-JWT").expect("token");
+    let supervisor = Supervisor::start(
+        Workspace::corporate("northstar-qa").expect("slug"),
+        app_data.path().to_path_buf(),
+        corporate_daemon(&identity),
+        quick_options(),
+    );
+    let first = ready_above(&supervisor, 0).await;
+
+    let rotation: Mutex<Option<RotationHandle>> = Mutex::new(Some(idle_rotation(&identity)));
+    let outcome = sign_out(SignOutRequest {
+        supervisor: &supervisor,
+        config: corporate_daemon(&identity),
+        identity_file: &identity,
+        flight: &SignInFlight::default(),
+        pending: &PendingConnect::default(),
+        rotation: &rotation,
+    })
+    .await;
+
+    assert_eq!(outcome, SignOutOutcome::SignedOut);
+    assert!(identity.exists(), "the daemon needs the file to start");
+    assert_eq!(token_file::read(&identity), None);
+    assert!(rotation.lock().expect("slot").is_none());
+    ready_above(&supervisor, first).await;
+    supervisor.stop().await;
+}
+
+fn idle_rotation(identity: &Path) -> RotationHandle {
+    start_rotation(
+        config_profile(),
+        || None,
+        identity.to_path_buf(),
+        "PUBLIC-KEY".into(),
+        "2999-01-01T00:00:00Z".into(),
+        "REFRESH".into(),
+        |_| {},
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_of_an_attached_daemon_says_so() {
+    let daemon = FakeDaemon::start().await;
+    daemon.reply_with("auth", json!({ "ok": true }));
+    daemon.reply_with("session.list", json!({ "sessions": [] }));
+    let app_data = tempfile::tempdir().expect("app data");
+    let workspace = Workspace::corporate("northstar-qa").expect("slug");
+    let state = workspace.state_dir(app_data.path());
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::write(state.join("daemon.token"), "ipc-token").expect("ipc token");
+    write_attach_record(
+        &state,
+        &AttachRecord {
+            listen: daemon.addr(),
+            pid: 4321,
+            version: "1.1.0".into(),
+        },
+    )
+    .expect("record");
+    let identity = state.join("identity.jwt");
+    token_file::write(&identity, "SETU-JWT").expect("token");
+    let supervisor = Supervisor::start(
+        workspace,
+        app_data.path().to_path_buf(),
+        corporate_daemon(&identity),
+        quick_options(),
+    );
+    ready_above(&supervisor, 0).await;
+
+    let outcome = sign_out(SignOutRequest {
+        supervisor: &supervisor,
+        config: corporate_daemon(&identity),
+        identity_file: &identity,
+        flight: &SignInFlight::default(),
+        pending: &PendingConnect::default(),
+        rotation: &Mutex::new(None),
+    })
+    .await;
+    supervisor.stop().await;
+
+    assert_eq!(outcome, SignOutOutcome::SignedOutNotOwned);
+    assert_eq!(token_file::read(&identity), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_waits_for_a_running_sign_in() {
+    let app_data = tempfile::tempdir().expect("app data");
+    let identity = app_data.path().join("identity.jwt");
+    token_file::write(&identity, "SETU-JWT").expect("token");
+    let supervisor = Supervisor::start(
+        Workspace::corporate("northstar-qa").expect("slug"),
+        app_data.path().to_path_buf(),
+        corporate_daemon(&identity),
+        quick_options(),
+    );
+    let flight = SignInFlight::default();
+    let _guard = flight.try_begin().expect("a sign-in is running");
+
+    let outcome = sign_out(SignOutRequest {
+        supervisor: &supervisor,
+        config: corporate_daemon(&identity),
+        identity_file: &identity,
+        flight: &flight,
+        pending: &PendingConnect::default(),
+        rotation: &Mutex::new(None),
+    })
+    .await;
+    supervisor.stop().await;
+
+    assert_eq!(outcome, SignOutOutcome::InProgress);
+    assert_eq!(token_file::read(&identity).as_deref(), Some("SETU-JWT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_uses_the_daemon_that_is_running_at_that_moment() {
+    let idp = FakeIdp::start(false).await;
+    let (profile, _policy) = profile(&idp, 45871);
+    let before = FakeDaemon::start().await;
+    set_token_ok(&before);
+    let after = FakeDaemon::start().await;
+    set_token_ok(&after);
+    let (old, _old_events) = RpcClient::connect(before.addr()).await.expect("client");
+    let (new, _new_events) = RpcClient::connect(after.addr()).await.expect("client");
+    let current = Arc::new(Mutex::new(Some(old)));
+    let dir = tempfile::tempdir().expect("dir");
+    let expiry = time::OffsetDateTime::now_utc() + time::Duration::seconds(5 * 60 + 2);
+    let expiry = expiry
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("expiry");
+    let (updates, mut updated) = tokio::sync::mpsc::unbounded_channel();
+
+    let slot = Arc::clone(&current);
+    let rotation = start_rotation(
+        profile,
+        move || slot.lock().expect("client").clone(),
+        dir.path().join("identity.jwt"),
+        "PUBLIC-KEY".into(),
+        expiry,
+        "OIDC-REFRESH-1".into(),
+        move |update| {
+            let _ = updates.send(update);
+        },
+    );
+    // The daemon restarts between the sign-in and the refresh.
+    *current.lock().expect("client") = Some(new);
+
+    let update = tokio::time::timeout(TEST_TIMEOUT, updated.recv())
+        .await
+        .expect("an update")
+        .expect("rotation alive");
+    rotation.stop().await;
+    assert!(matches!(update, RotationUpdate::Refreshed { .. }));
+    assert!(before.received().is_empty());
 }

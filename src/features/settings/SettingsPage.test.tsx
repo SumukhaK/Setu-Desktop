@@ -17,7 +17,7 @@ function fakePort(
   get: SettingsPort["get"],
   apply: SettingsPort["apply"] = vi.fn(() => Promise.resolve<ApplyOutcome>({ outcome: "applied" })),
 ): SettingsPort {
-  return { get, apply };
+  return { get, apply, applyLabel: vi.fn() };
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use setu_desktop::commands::corporate::{ensure_settings_allowed, MANAGED_SETTINGS};
 use setu_desktop::commands::settings::{
-    apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem, SettingsField,
-    SettingsInput,
+    apply_label, apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem,
+    SettingsField, SettingsInput,
 };
 use setu_desktop::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
 use setu_desktop::store::settings::{ConnectionSettings, SettingsStore};
@@ -572,4 +572,51 @@ fn settings_view_defaults_are_redacted_and_empty_when_absent() {
         view.default_relay.as_deref(),
         Some("wss://relay.example.test")
     );
+}
+
+#[tokio::test]
+async fn a_corporate_name_change_restarts_the_daemon_and_keeps_the_solo_relay() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let args_file = tmp.path().join("args.jsonl");
+    std::env::set_var("FAKE_DAEMON_ARGS_FILE", &args_file);
+    let store = SettingsStore::new(&Workspace::Solo.state_dir(&app_data));
+    let solo = validate(&input("Old", "wss://solo.example.test", "", ""), None)
+        .unwrap_or_else(|_| panic!("valid settings"));
+    store.save(&solo).unwrap();
+
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    let (generation, _, _) = wait_ready(&mut rx).await;
+
+    let rejected = apply_label(&store, &supervisor, &"x".repeat(65), None, |_| {
+        panic!("a rejected name never restarts the daemon")
+    })
+    .await;
+    assert_eq!(
+        rejected,
+        ApplyOutcome::Invalid {
+            field: SettingsField::Label,
+            problem: Problem::TooLong
+        }
+    );
+
+    let outcome = apply_label(&store, &supervisor, "  Lab bench ", None, |label| {
+        DaemonConfig {
+            label,
+            ..base_config()
+        }
+    })
+    .await;
+    assert_eq!(outcome, ApplyOutcome::Applied);
+    wait_generation_above(&mut rx, generation).await;
+    supervisor.stop().await;
+
+    let text = std::fs::read_to_string(&args_file).unwrap();
+    let last: Vec<String> = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert!(has_pair(&last, "--label", "Lab bench"));
+    let saved = store.load(None);
+    assert_eq!(saved.label.as_deref(), Some("Lab bench"));
+    assert_eq!(saved.relay.as_deref(), Some("wss://solo.example.test"));
 }

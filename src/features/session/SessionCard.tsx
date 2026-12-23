@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Clock } from "../../state/clock";
 import type { LiveSession } from "../../state/sessionStore";
 import { SessionAdbLine } from "../adb/SessionAdbLine";
+import type { WorkspaceMode } from "../corporate/corporatePort";
 import { attachmentOf } from "../adb/adbStatus";
 import type { AdbPort, AdbSnapshot } from "../adb/adbStatus";
 import { PairAdbDialog } from "../pair-adb/PairAdbDialog";
@@ -20,6 +21,8 @@ export function SessionCard({
   sessionPort,
   clipboard,
   pairAdbPort,
+  onOpenDiagnostics,
+  mode = "solo",
 }: {
   session: LiveSession;
   adb: AdbSnapshot | null;
@@ -28,6 +31,8 @@ export function SessionCard({
   sessionPort: SessionPort;
   clipboard: { writeText(s: string): Promise<void> };
   pairAdbPort?: PairAdbPort;
+  onOpenDiagnostics?: () => void;
+  mode?: WorkspaceMode;
 }) {
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<StopOutcome | null>(null);
@@ -64,12 +69,13 @@ export function SessionCard({
   return (
     <article aria-labelledby={headingId} className="card session-card">
       <h2 id={headingId}>{session.deviceId}</h2>
-      <RejoinBanner session={session} adb={adb} clock={clock} />
+      <RejoinBanner session={session} adb={adb} clock={clock} mode={mode} />
       <StatusStrip session={session} adb={adb} />
       <SessionAdbLine
         session={session}
         adb={adb}
         port={adbPort}
+        onOpenDiagnostics={onOpenDiagnostics}
         onPairDebugger={
           pairAdbPort === undefined
             ? undefined

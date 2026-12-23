@@ -29,4 +29,6 @@ export type ApplyOutcome =
 export interface SettingsPort {
   get(): Promise<SettingsView>;
   apply(input: SettingsInput): Promise<ApplyOutcome>;
+  /** Corporate: the computer name is the only value the user can change. */
+  applyLabel(label: string): Promise<ApplyOutcome>;
 }

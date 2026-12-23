@@ -14,7 +14,7 @@ import type { PresenceOutcome, PresencePort } from "./features/devices/presenceP
 import type { AdbPort } from "./features/adb/adbStatus";
 import type { DoctorOutcome, DiagnosticsPort } from "./features/diagnostics/diagnosticsPort";
 import type { AuditOutcome, AuditPort } from "./features/audit/auditPort";
-import type { SettingsPort, SettingsView } from "./features/settings/settingsPort";
+import type { ApplyOutcome, SettingsPort, SettingsView } from "./features/settings/settingsPort";
 import type { ConnectOutcome, PairPort } from "./features/pair/pairPort";
 import type { SessionPort } from "./features/session/sessionPort";
 import type {
@@ -22,6 +22,7 @@ import type {
   CorporateStatus,
   CorporateTokenEvent,
   SignInOutcome,
+  SignOutOutcome,
   SwitchOutcome,
 } from "./features/corporate/corporatePort";
 import type { Clock } from "./state/clock";
@@ -868,7 +869,7 @@ describe("App settings (DT-12)", () => {
       default_relay: "wss://fallback.example.test",
     };
     const get = vi.fn(() => Promise.resolve(view));
-    const settingsPort: SettingsPort = { get, apply: vi.fn() };
+    const settingsPort: SettingsPort = { get, apply: vi.fn(), applyLabel: vi.fn() };
     const { rerender } = render(<App port={daemonPort} hubPort={hubPort} />);
     expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
 
@@ -913,6 +914,7 @@ describe("App first run without a relay (BF-05)", () => {
         settingsPort={{
           get: vi.fn(() => new Promise<SettingsView>(() => undefined)),
           apply: vi.fn(),
+          applyLabel: vi.fn(),
         }}
       />,
     );
@@ -935,7 +937,7 @@ describe("App first run without a relay (BF-05)", () => {
         port={port}
         hubPort={hubPort}
         pairPort={pairPort}
-        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
       />,
     );
 
@@ -972,7 +974,7 @@ describe("App audit log (DT-13)", () => {
         devicesPort={fakeDevicesPort()}
         auditPort={auditPort}
         diagnosticsPort={{ run: vi.fn() }}
-        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
       />,
     );
     const rail = screen
@@ -1044,6 +1046,7 @@ describe("App corporate workspace (DT-14)", () => {
       markToken = resolve;
     });
     const signIn = vi.fn(() => Promise.resolve<SignInOutcome>({ outcome: "cancelled" }));
+    const signOut = vi.fn(() => Promise.resolve<SignOutOutcome>({ outcome: "signed_out" }));
     const status = vi.fn(() => Promise.resolve(initial));
     const switchWorkspace = vi.fn(() =>
       Promise.resolve<SwitchOutcome>({ outcome: "restarting", attached: false }),
@@ -1051,6 +1054,7 @@ describe("App corporate workspace (DT-14)", () => {
     const port: CorporatePort = {
       status,
       signIn,
+      signOut,
       switchWorkspace,
       subscribeStatus(cb) {
         pushStatus = cb;
@@ -1066,6 +1070,7 @@ describe("App corporate workspace (DT-14)", () => {
     return {
       port,
       signIn,
+      signOut,
       status,
       switchWorkspace,
       statusReady,
@@ -1107,7 +1112,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
         presencePort={presence.port}
-        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
         diagnosticsPort={{ run: vi.fn() }}
         auditPort={{ status: vi.fn(), export: vi.fn() }}
         pairPort={pairPort}
@@ -1120,7 +1125,8 @@ describe("App corporate workspace (DT-14)", () => {
     expect(
       screen.getByText("Device access is managed by your organization. Open Devices to connect."),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
     expect(screen.getByRole("button", { name: "Audit log" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Diagnostics" })).toBeInTheDocument();
@@ -1300,6 +1306,98 @@ describe("App corporate workspace (DT-14)", () => {
       />,
     );
     expect(screen.queryByText(/Phones see this computer as/)).toBeNull();
+  });
+
+  it("signs out at once with no live session and returns to the sign-in card", async () => {
+    const corporate = fakeCorporate(signedIn);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={signedIn}
+      />,
+    );
+    await act(async () => {
+      await corporate.statusReady;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(corporate.signOut).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      corporate.pushStatus(signedOut);
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByRole("heading", { name: "Sign in with your organization" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("corporate Settings changes only the computer name", async () => {
+    const { port } = fakeCorporate(signedIn);
+    const apply = vi.fn();
+    const applyLabel = vi.fn(() => Promise.resolve<ApplyOutcome>({ outcome: "applied" }));
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={signedIn}
+        settingsPort={{
+          get: () =>
+            Promise.resolve({
+              label: "Desk",
+              relay: "wss://solo.example.test",
+              relay_pin: "",
+              proxy: "",
+              default_label: "machine",
+              default_relay: null,
+            }),
+          apply,
+          applyLabel,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const name = await screen.findByLabelText("Computer name");
+    expect(screen.queryByLabelText("Custom relay URL")).toBeNull();
+    expect(screen.queryByDisplayValue("wss://solo.example.test")).toBeNull();
+    expect(screen.getByText("relay.northstar.example:7000")).toBeInTheDocument();
+
+    fireEvent.change(name, { target: { value: "Lab" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply and restart" }));
+    expect(
+      await screen.findByText("Settings applied. The Setu service is restarting."),
+    ).toBeInTheDocument();
+    expect(applyLabel).toHaveBeenCalledWith("Lab");
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("names the Solo workspace Solo even when a corporate profile is configured", async () => {
+    const configured: CorporateStatus = { ...signedOut, mode: "solo" };
+    const corporate = fakeCorporate(configured);
+    render(
+      <App
+        port={daemonPort}
+        hubPort={hubPort}
+        corporate={corporate.port}
+        initialCorporate={configured}
+      />,
+    );
+    await act(async () => {
+      await corporate.statusReady;
+    });
+    const picker = screen.getByRole("button", { name: "Switch workspace" });
+    expect(picker).toHaveTextContent("SoloSolo mode");
+
+    // Picking the workspace that is already open closes the dialog and must
+    // not restart the app.
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("button", { name: /Local pairing without an account/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(corporate.switchWorkspace).not.toHaveBeenCalled();
   });
 
   it("Solo never shows the corporate label line", () => {

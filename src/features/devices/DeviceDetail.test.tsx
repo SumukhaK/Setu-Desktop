@@ -184,7 +184,7 @@ describe("DeviceDetail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your organization doesn't grant you this device. Contact your administrator.",
+      "You don't have access to this device. Ask your IT administrator for access.",
     );
     expect(screen.queryByRole("button", { name: "Sign in via SSO" })).toBeNull();
   });

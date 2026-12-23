@@ -47,15 +47,15 @@ describe("recoveryOf", () => {
       ],
       [
         { outcome: "no_grant" },
-        "Your organization doesn't grant you this device. Contact your administrator.",
+        "You don't have access to this device. Ask your IT administrator for access.",
         null,
       ],
+      [{ outcome: "revoked" }, "Your access was revoked by your administrator.", null],
       [
-        { outcome: "revoked" },
-        "Access was revoked by your organization. Contact your administrator.",
+        { outcome: "blocked" },
+        "Debugging is restricted by your organization's device policy. Contact your IT administrator.",
         null,
       ],
-      [{ outcome: "blocked" }, "This device's management policy disallows debugging.", null],
       [{ outcome: "unavailable" }, "The phone is offline or can't be reached.", null],
     ];
 

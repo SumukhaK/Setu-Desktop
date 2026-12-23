@@ -319,6 +319,11 @@ svg.icon {
 .main-inner > .button {
   margin-top: 4px;
 }
+.main-inner > .card + .card,
+.main-inner > .card + p,
+.main-inner > .button + .notice {
+  margin-top: 16px;
+}
 
 .button-row {
   display: flex;

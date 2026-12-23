@@ -67,7 +67,7 @@ export function Shell({
               <Icon name={mode === "corporate" ? "shield" : "laptop"} size={20} />
             </span>
             <span>
-              <strong>{org ?? "Solo"}</strong>
+              <strong>{mode === "corporate" ? (org ?? "Corporate") : "Solo"}</strong>
               <small>{mode === "corporate" ? "Corporate mode" : "Solo mode"}</small>
             </span>
             <Icon name="down" size={15} />
