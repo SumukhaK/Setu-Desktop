@@ -467,6 +467,35 @@ async fn applying_restarts_an_owned_daemon_with_the_new_argv() {
 }
 
 #[tokio::test]
+async fn clearing_the_relay_stops_the_owned_daemon_and_relaunches() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let state = Workspace::Solo.state_dir(&app_data);
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    wait_ready(&mut rx).await;
+
+    let store = SettingsStore::new(&state);
+    let outcome = apply_settings(
+        &store,
+        Some(&supervisor),
+        &empty(),
+        None,
+        fake_daemon_path(),
+        None,
+        None,
+    )
+    .await;
+    let stopped = matches!(&*rx.borrow(), DaemonState::Stopped);
+    supervisor.stop().await;
+
+    assert_eq!(outcome, ApplyOutcome::Relaunching);
+    assert!(stopped, "the old relay's daemon must not keep running");
+    assert!(store.load(None).relay.is_none());
+}
+
+#[tokio::test]
 async fn an_attached_daemon_is_saved_not_restarted() {
     let _env = lock_env();
     let tmp = tempfile::tempdir().unwrap();
