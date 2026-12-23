@@ -1,9 +1,7 @@
-import type { DaemonPort } from "./status";
-import { statusLabel, useDaemonStatus } from "./status";
+import { statusLabel } from "./status";
+import type { DaemonStatus } from "./status";
 
-export function StatusStrip({ port }: { port: DaemonPort }) {
-  const status = useDaemonStatus(port);
-
+export function StatusStrip({ status }: { status: DaemonStatus | null }) {
   return (
     <div className="notice" role="status" aria-live="polite">
       {status === null ? "Checking…" : statusLabel(status)}

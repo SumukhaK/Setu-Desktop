@@ -26,6 +26,7 @@ describe("settings field errors", () => {
 describe("settings outcome text", () => {
   const cases: Array<[ApplyOutcome, string]> = [
     [{ outcome: "applied" }, "Settings applied. The Setu service is restarting."],
+    [{ outcome: "relaunching" }, "Settings saved. Restarting Setu…"],
     [{ outcome: "saved_for_next_start" }, "Settings saved. They apply the next time Setu starts."],
     [
       { outcome: "saved_not_owned" },

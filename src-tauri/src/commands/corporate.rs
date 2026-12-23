@@ -57,12 +57,13 @@ pub fn corporate_config(
     saved_label: Option<String>,
     computer_name: Option<String>,
     identity_file: PathBuf,
+    adb_path: Option<PathBuf>,
 ) -> DaemonConfig {
     DaemonConfig {
         daemon_path,
         relay: profile.relay.clone(),
         label: saved_label.or(computer_name),
-        adb_path: None,
+        adb_path,
         relay_pin: Some(profile.relay_pin.clone()),
         proxy: None,
         corporate: Some(CorporateFlags {

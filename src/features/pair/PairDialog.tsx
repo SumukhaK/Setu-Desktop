@@ -22,6 +22,12 @@ export function PairDialog({
   // Unmounting with a connect still in flight cancels it, exactly like the
   // Cancel button; a settled connect must not be cancelled on its way out.
   const settled = useRef(false);
+  const codeInput = useRef<HTMLInputElement>(null);
+
+  // The dialog exists to take a code, so typing or pasting works at once.
+  useEffect(() => {
+    codeInput.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!connecting) {
@@ -71,9 +77,17 @@ export function PairDialog({
       <div className="dialog-head">
         <h2 id="pair-title">Pair new device</h2>
       </div>
-      <div className="dialog-body">
+      <form
+        className="dialog-body"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void connect();
+        }}
+      >
         <label htmlFor="pair-code">Pairing code</label>
         <input
+          ref={codeInput}
           id="pair-code"
           value={parsed.display}
           onChange={(event) => {
@@ -96,14 +110,7 @@ export function PairDialog({
         )}
         {connecting && <p>Connecting…</p>}
         <div className="dialog-actions">
-          <button
-            type="button"
-            className="button primary"
-            disabled={!canConnect}
-            onClick={() => {
-              void connect();
-            }}
-          >
+          <button type="submit" className="button primary" disabled={!canConnect}>
             Connect
           </button>
           <button
@@ -116,7 +123,7 @@ export function PairDialog({
             Cancel
           </button>
         </div>
-      </div>
+      </form>
     </div>
   );
 }

@@ -125,6 +125,7 @@ describe("SettingsPage", () => {
   });
 
   it.each<[ApplyOutcome, string]>([
+    [{ outcome: "relaunching" }, "Settings saved. Restarting Setu…"],
     [{ outcome: "saved_for_next_start" }, "Settings saved. They apply the next time Setu starts."],
     [
       { outcome: "saved_not_owned" },

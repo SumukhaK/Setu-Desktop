@@ -191,6 +191,15 @@ mod shell {
             })
     }
 
+    /// Restart the app after the page has had time to show the outcome.
+    fn restart_soon(app: &tauri::AppHandle) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            handle.restart();
+        });
+    }
+
     #[tauri::command]
     fn daemon_status(state: tauri::State<'_, AppState>) -> AppStatus {
         lock_status(&state).clone()
@@ -209,18 +218,24 @@ mod shell {
     #[tauri::command]
     async fn settings_apply(
         input: SettingsInput,
+        app: tauri::AppHandle,
         state: tauri::State<'_, AppState>,
     ) -> Result<ApplyOutcome, String> {
         ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
-        Ok(apply_settings(
+        let outcome = apply_settings(
             &state.settings,
             state.supervisor.as_ref(),
             &input,
             state.fallback_relay.clone(),
             state.daemon_path.clone(),
             computer_name(),
+            adb::daemon_adb_path(adb::installed_adb()),
         )
-        .await)
+        .await;
+        if outcome == ApplyOutcome::Relaunching {
+            restart_soon(&app);
+        }
+        Ok(outcome)
     }
 
     #[tauri::command]
@@ -320,11 +335,7 @@ mod shell {
             if let Some(supervisor) = state.supervisor.as_ref() {
                 supervisor.stop().await;
             }
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                handle.restart();
-            });
+            restart_soon(&app);
         }
         Ok(outcome)
     }
@@ -430,7 +441,7 @@ mod shell {
 
     #[tauri::command]
     async fn adb_connect(adb_addr: String) -> Result<AdbConnectOutcome, String> {
-        let adb = adb::resolve_adb_path(std::env::var_os("SETU_ADB_PATH"));
+        let adb = adb::installed_adb();
         Ok(adb::adb_connect(&adb, &adb_addr, Duration::from_secs(10)).await)
     }
 
@@ -568,6 +579,7 @@ mod shell {
                     .unwrap_or_else(|| PathBuf::from("."));
                 let daemon_path =
                     resolve_daemon_path(std::env::var_os("SETU_DAEMON_PATH"), &exe_dir);
+                let adb_path = adb::daemon_adb_path(adb::installed_adb());
                 let config = match (effective_corporate, profile.as_ref()) {
                     (true, Some(profile)) => Some(corporate::corporate_config(
                         daemon_path.clone(),
@@ -575,12 +587,14 @@ mod shell {
                         stored.label.clone(),
                         computer_name(),
                         corporate_identity.clone(),
+                        adb_path,
                     )),
                     _ => build_config(
                         daemon_path.clone(),
                         fallback_relay.clone(),
                         &stored,
                         computer_name(),
+                        adb_path,
                     ),
                 };
                 let initial = match &config {

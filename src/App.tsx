@@ -383,6 +383,13 @@ export function App({
           signInBusy={signingIn}
           tokenRejected={tokenRejected}
           onSignIn={corporate === undefined ? undefined : signIn}
+          onOpenSettings={
+            items.includes("settings")
+              ? () => {
+                  setPage("settings");
+                }
+              : undefined
+          }
           onMoveToTray={
             windowPort === undefined
               ? undefined

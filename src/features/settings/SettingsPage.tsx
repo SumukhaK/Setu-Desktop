@@ -282,7 +282,11 @@ export function SettingsPage({
             )}
 
             <div className="button-row">
-              <button type="submit" className="button primary" disabled={applying}>
+              <button
+                type="submit"
+                className="button primary"
+                disabled={applying || outcome?.outcome === "relaunching"}
+              >
                 {applying ? "Applying…" : "Apply and restart"}
               </button>
             </div>

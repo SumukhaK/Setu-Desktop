@@ -985,6 +985,7 @@ fn corporate_config_uses_the_saved_label_then_the_computer_name() {
         Some("Lab Mac".into()),
         Some("HOST-NAME".into()),
         identity.clone(),
+        None,
     );
     assert_eq!(config.relay, profile.relay);
     assert_eq!(config.label.as_deref(), Some("Lab Mac"));
@@ -1020,10 +1021,19 @@ fn corporate_config_uses_the_saved_label_then_the_computer_name() {
         None,
         Some("HOST-NAME".into()),
         identity.clone(),
+        None,
     );
     assert_eq!(fallback.label.as_deref(), Some("HOST-NAME"));
 
-    let bare = corporate_config(PathBuf::from("setu-daemon"), &profile, None, None, identity);
+    let bare = corporate_config(
+        PathBuf::from("setu-daemon"),
+        &profile,
+        None,
+        None,
+        identity,
+        Some("sdk/adb".into()),
+    );
+    assert_eq!(bare.adb_path.as_deref(), Some(Path::new("sdk/adb")));
     assert_eq!(bare.label, None);
     assert!(
         !bare

@@ -58,6 +58,9 @@ pub struct SettingsView {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ApplyOutcome {
     Applied,
+    /// The first usable relay was saved and nothing is running yet: the shell
+    /// restarts the app to start the service (BF-05).
+    Relaunching,
     SavedForNextStart,
     SavedNotOwned,
     Invalid {
@@ -147,13 +150,14 @@ pub fn build_config(
     fallback_relay: Option<String>,
     settings: &ConnectionSettings,
     computer_name: Option<String>,
+    adb_path: Option<PathBuf>,
 ) -> Option<DaemonConfig> {
     let relay = settings.relay.clone().or(fallback_relay)?;
     Some(DaemonConfig {
         daemon_path,
         relay,
         label: settings.label.clone().or(computer_name),
-        adb_path: None,
+        adb_path,
         relay_pin: settings.relay_pin.clone(),
         proxy: settings.proxy.clone(),
         corporate: None,
@@ -189,6 +193,7 @@ pub async fn apply_settings(
     fallback_relay: Option<String>,
     daemon_path: PathBuf,
     computer_name: Option<String>,
+    adb_path: Option<PathBuf>,
 ) -> ApplyOutcome {
     let settings = match validate(input, fallback_relay.as_deref()) {
         Ok(settings) => settings,
@@ -202,11 +207,17 @@ pub async fn apply_settings(
     if store.save(&settings).is_err() {
         return ApplyOutcome::SaveFailed;
     }
-    let Some(supervisor) = supervisor else {
+    let Some(config) = build_config(
+        daemon_path,
+        fallback_relay,
+        &settings,
+        computer_name,
+        adb_path,
+    ) else {
         return ApplyOutcome::SavedForNextStart;
     };
-    let Some(config) = build_config(daemon_path, fallback_relay, &settings, computer_name) else {
-        return ApplyOutcome::SavedForNextStart;
+    let Some(supervisor) = supervisor else {
+        return ApplyOutcome::Relaunching;
     };
     if matches!(
         &*supervisor.subscribe().borrow(),

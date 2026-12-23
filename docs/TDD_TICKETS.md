@@ -37,9 +37,9 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Done in [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66)
 - [x] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Done in [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68) (reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69))
 - [x] UK-07 · Flaky corporate tests and DT-15/DT-16 nits · Done in [#71](https://github.com/SumukhaK/Setu-Desktop/pull/71)
-- [ ] BF-03 · Installed Windows app opens console windows for the daemon and adb · Ticket in §5b
-- [ ] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Ticket in §5b
-- [ ] BF-05 · First run without a relay is a dead end · Ticket in §5b
+- [x] BF-03 · Installed Windows app opens console windows for the daemon and adb · Done in [#73](https://github.com/SumukhaK/Setu-Desktop/pull/73)
+- [x] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
+- [x] BF-05 · First run without a relay is a dead end · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
 
 ---
 
@@ -439,12 +439,14 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Out of scope:** a Windows GNU CI job; switching CI off MSVC.
 
 ### BF-03 · Installed Windows app opens console windows
-- **Found:** 2026-12-23 audit of `develop` @ `f7370b0`, by reading the code; confirm on Windows.
+- **Done:** [#73](https://github.com/SumukhaK/Setu-Desktop/pull/73).
+- **Found:** 2026-12-23 audit of `develop` @ `f7370b0`, by reading the code. `gates-windows` confirms a plain spawn gets a window and the fixed ones don't.
 - **Root cause:** the release binary is a GUI program (`windows_subsystem = "windows"`), so it has no console. `setu-daemon.exe` and `adb.exe` are console programs, and `supervisor.rs::spawn_once` and `adb/connect.rs::adb_connect` start them with no creation flags. Windows then gives each one its own visible console. The daemon's stays open for its whole life, and closing it kills the daemon and every session. `tauri dev` hides this because the children share the terminal.
 - **Fix:** one helper sets `CREATE_NO_WINDOW` on both spawns on Windows. Not `DETACHED_PROCESS`: the daemon runs `adb` itself for `session.pair_adb`, and a child of a process with no console at all would get a new visible one.
 - **Tests first:** on Windows, a child started through the supervisor and one started through `adb_connect` report no console window (`gates-windows` runs them).
 
 ### BF-04 · Connect ADB needs adb on PATH and a running ADB server
+- **Done:** [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74).
 - **Found:** same audit. Two dead ends on a computer where Android Studio is installed but nothing has run `adb` yet:
   - `resolve_adb_path` tries only `SETU_ADB_PATH` and `PATH`. Android Studio does not put `platform-tools` on `PATH`, so **Connect ADB** answers "weren't found".
   - With no ADB server running, the session card says "ADB server isn't running" and hides **Connect ADB**, although `adb connect` starts the server itself.
@@ -452,8 +454,9 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Tests first:** the resolution order; the daemon config carries the resolved path; `server_down` shows **Connect ADB** and calls connect once.
 
 ### BF-05 · First run without a relay is a dead end
+- **Done:** [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74).
 - **Found:** same audit. An installer built without `SETU_RELAY_URL` opens on "No relay configured" with no way forward on the page, and **Pair new device** can only fail. After the user finds Settings and saves a relay, nothing starts until they quit from the tray and open Setu again.
-- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost).
+- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost). Pairing dialog, seen in the same run: focus the code field on open and submit with Enter.
 - **Tests first:** the link and the disabled button; the apply outcome for no supervisor with and without an effective relay.
 
 ## 6. Setu-mobile tickets (in order)
