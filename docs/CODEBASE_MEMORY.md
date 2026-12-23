@@ -46,7 +46,7 @@ src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (
   src/app/status.rs                    AppStatus, status_of, resolve_daemon_path, resolve_relay (+ unit tests)
   src/adb/protocol.rs                  encode_request, FrameReader (4-hex framing), parse_device_list, is_loopback_serial
   src/adb/track.rs                     watcher: host:track-devices-l, AdbSnapshot Unknown|Down|Up{devices}, backoff 0.5→5 s, never starts adb
-  src/adb/connect.rs                   resolve_adb_path (SETU_ADB_PATH|adb), resolve_adb_server (ANDROID_ADB_SERVER_PORT|5037), adb_connect → AdbConnectOutcome; tests: adb_track 7, adb_connect 6 (fake_adb_server, fake-adb bin)
+  src/adb/connect.rs                   installed_adb (SETU_ADB_PATH, PATH, then the Android SDK folders; daemon_adb_path feeds the daemon `--adb`), resolve_adb_server (ANDROID_ADB_SERVER_PORT|5037), adb_connect → AdbConnectOutcome; tests: adb_track 7, adb_connect 6 (fake_adb_server, fake-adb bin)
   src/log/redact.rs                    redact(): URL userinfo, JWTs, NNNN-NNNNNN, 6-digit runs, pairing_code/token/auth_token JSON values (hand-scanned, URL/JWT first); the one native text choke point
   src/store/ mod.rs nicknames.rs settings.rs  write_json_atomic (the one temp+sync+rename JSON writer: settings, workspace, nicknames, attach record); NicknameStore (AD-14), normalize_nickname; SettingsStore (desktop-settings.json, load(fallback_relay) re-validates, bad → default)
   src/commands/settings.rs            SettingsInput/ConnectionSettings (no Debug), validate (the one validator), build_config, settings_view, apply_settings → ApplyOutcome

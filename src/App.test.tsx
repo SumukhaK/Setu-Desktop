@@ -164,7 +164,7 @@ describe("App", () => {
 
     expect(await screen.findByText("1 live session")).toBeInTheDocument();
     expect(
-      await screen.findByText("127.0.0.1:41377 · ADB server isn't running"),
+      await screen.findByText("127.0.0.1:41377 · ADB server isn't running. Connect ADB starts it."),
     ).toBeInTheDocument();
   });
 

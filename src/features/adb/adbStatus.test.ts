@@ -54,7 +54,7 @@ describe("attachmentLabel", () => {
     expect(attachmentLabel("unauthorized")).toBe("Allow USB debugging on the phone");
     expect(attachmentLabel("offline")).toBe("ADB sees the phone offline. Try Connect ADB again.");
     expect(attachmentLabel("absent")).toBe("ADB not attached");
-    expect(attachmentLabel("server_down")).toBe("ADB server isn't running");
+    expect(attachmentLabel("server_down")).toBe("ADB server isn't running. Connect ADB starts it.");
     expect(attachmentLabel("unknown")).toBe("Checking ADB…");
     expect(attachmentLabel("other")).toBe("ADB is still connecting to the phone");
   });
@@ -67,7 +67,7 @@ describe("connectMessage", () => {
 
   it("uses the ticket copy for every failure", () => {
     expect(connectMessage({ outcome: "missing" })).toBe(
-      "Android Platform Tools (adb) weren't found. Install them or set SETU_ADB_PATH.",
+      "Android Platform Tools (adb) weren't found. Install them with Android Studio's SDK Manager, or set SETU_ADB_PATH.",
     );
     expect(connectMessage({ outcome: "timed_out" })).toBe(
       "adb connect didn't answer in 10 seconds. Try again.",

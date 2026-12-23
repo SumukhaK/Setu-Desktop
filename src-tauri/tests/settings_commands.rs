@@ -280,8 +280,10 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         Some("127.0.0.1:7000".into()),
         &settings,
         Some("machine".into()),
+        Some("sdk/adb".into()),
     )
     .expect("configured");
+    assert_eq!(config.adb_path.as_deref(), Some(Path::new("sdk/adb")));
     assert_eq!(config.relay, "wss://relay.example.test");
     assert_eq!(config.label.as_deref(), Some("Work laptop"));
     let tmp = tempfile::tempdir().unwrap();
@@ -301,6 +303,7 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         fake_daemon_path(),
         None,
         &ConnectionSettings::default(),
+        None,
         None
     )
     .is_none());
@@ -309,6 +312,7 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         Some("127.0.0.1:7000".into()),
         &ConnectionSettings::default(),
         Some("machine".into()),
+        None,
     )
     .expect("fallback relay");
     assert_eq!(fallback_label.label.as_deref(), Some("machine"));
@@ -381,6 +385,7 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
         None,
+        None,
     )
     .await;
     assert_eq!(
@@ -398,6 +403,7 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
         &input("Desk", "wss://relay.example.test", "", ""),
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
+        None,
         None,
     )
     .await;
@@ -426,6 +432,7 @@ async fn applying_restarts_an_owned_daemon_with_the_new_argv() {
         &input("Renamed", "wss://relay.example.test", &pin, ""),
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
+        None,
         None,
     )
     .await;
@@ -474,6 +481,7 @@ async fn an_attached_daemon_is_saved_not_restarted() {
         &input("Renamed", "wss://relay.example.test", "", ""),
         Some("127.0.0.1:7000".into()),
         fake_daemon_path(),
+        None,
         None,
     )
     .await;
