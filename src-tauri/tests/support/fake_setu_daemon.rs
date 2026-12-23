@@ -10,6 +10,9 @@
 //! - `FAKE_DAEMON_NO_READY=1`: bind but never print the ready line,
 //! - `FAKE_DAEMON_ARGS_FILE=<path>`: append this run's argv as one JSON line.
 
+#[path = "console_probe.rs"]
+mod console_probe;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -143,6 +146,7 @@ async fn handle_conn(socket: TcpStream, token: String) {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    console_probe::record_console_window();
     let args: Vec<String> = std::env::args().skip(1).collect();
     record_argv(&args);
     let listen = arg_value(&args, "--listen").unwrap_or_else(|| "127.0.0.1:0".into());

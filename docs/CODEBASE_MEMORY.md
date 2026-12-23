@@ -41,7 +41,7 @@ src/                                   React UI (Vite root; AD-9)
 src-tauri/                             lib `setu_desktop` + bin `setu-desktop` (default-run) + bin `fake-setu-daemon`
   Cargo.toml Cargo.lock build.rs       build.rs: tauri_build + Windows test manifest / WebView2Loader.dll copy (GNU)
   tauri.conf.json capabilities/ icons/ one "main" window "Setu", strict CSP (+ dev-only devCsp, UK-02), bundle inactive, no externalBin; `tauri.bundle.conf.json` overlay turns bundling + the `setu-daemon` sidecar on for `npm run bundle` only (DT-17)
-  src/lib.rs                           pub mod adb; app; commands; daemon; events; identity; rpc; store;
+  src/lib.rs                           pub mod adb; app; commands; daemon; events; identity; rpc; store; process.rs: hide_console (CREATE_NO_WINDOW); every spawn of a console program goes through it (BF-03)
   src/app/mod.rs tray.rs               #[cfg(not(test))] shell: single-instance, close→hide, window_hide, app_quit (QuitLatch, end sessions ≤5 s, Supervisor::stop, exit); tray Show/Quit, show_main = restore + hub.resync()
   src/app/status.rs                    AppStatus, status_of, resolve_daemon_path, resolve_relay (+ unit tests)
   src/adb/protocol.rs                  encode_request, FrameReader (4-hex framing), parse_device_list, is_loopback_serial

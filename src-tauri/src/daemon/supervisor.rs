@@ -15,6 +15,7 @@ use super::ready_line::parse;
 use super::workspace::{
     read_attach_record, remove_attach_record, write_attach_record, AttachRecord, Workspace,
 };
+use crate::process::hide_console;
 use crate::rpc::{Notification, RpcClient, SetuError};
 
 /// Consecutive failed attempts before the supervisor gives up.
@@ -310,6 +311,7 @@ async fn spawn_once(
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
+    hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("failed to spawn the daemon executable: {error}"))?;
