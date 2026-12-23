@@ -41,6 +41,7 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
 - [x] BF-05 · First run without a relay is a dead end · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
 - [x] BF-06 · An old end notice returns after a later Disconnect · Done in [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75)
+- [x] BF-07 · Clearing the relay keeps the old one running · Done in [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76)
 
 ---
 
@@ -465,6 +466,12 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Found:** 2026-12-23 on Windows with a POCO F1. End a session on the phone, reconnect, then press **Disconnect** on the desktop: the page says "The session was ended on the phone. Reason: ended_on_device".
 - **Root cause:** `App` only hid an ended notice while its device had a live session. When the later session closed normally the filter let the old notice through again. Dismissals were also keyed by session id, which restarts at `s1` with the daemon, so a dismissal could hide a later session's notice.
 - **Fix:** the store drops a device's ended sessions as soon as it has a live one; dismissals use the id plus the end time.
+
+### BF-07 · Clearing the relay keeps the old one running
+- **Done:** [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76).
+- **Found:** 2026-12-23 on Windows. Clearing the relay in Settings and pressing **Apply and restart** says "They apply the next time Setu starts", and the service keeps using the old relay.
+- **Root cause:** with no relay there is no daemon config, and `apply_settings` returned `SavedForNextStart` before looking at the running supervisor.
+- **Fix:** end the sessions (the page already asks first), stop the daemon this app started and relaunch into the no-relay page. An attached daemon still gets `SavedNotOwned`.
 
 ## 6. Setu-mobile tickets (in order)
 
