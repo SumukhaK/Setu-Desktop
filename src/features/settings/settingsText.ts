@@ -32,6 +32,8 @@ export function outcomeText(outcome: ApplyOutcome): string {
   switch (outcome.outcome) {
     case "applied":
       return "Settings applied. The Setu service is restarting.";
+    case "relaunching":
+      return "Settings saved. Restarting Setu…";
     case "saved_for_next_start":
       return "Settings saved. They apply the next time Setu starts.";
     case "saved_not_owned":

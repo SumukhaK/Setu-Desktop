@@ -58,6 +58,9 @@ pub struct SettingsView {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ApplyOutcome {
     Applied,
+    /// The first usable relay was saved and nothing is running yet: the shell
+    /// restarts the app to start the service (BF-05).
+    Relaunching,
     SavedForNextStart,
     SavedNotOwned,
     Invalid {
@@ -204,9 +207,6 @@ pub async fn apply_settings(
     if store.save(&settings).is_err() {
         return ApplyOutcome::SaveFailed;
     }
-    let Some(supervisor) = supervisor else {
-        return ApplyOutcome::SavedForNextStart;
-    };
     let Some(config) = build_config(
         daemon_path,
         fallback_relay,
@@ -215,6 +215,9 @@ pub async fn apply_settings(
         adb_path,
     ) else {
         return ApplyOutcome::SavedForNextStart;
+    };
+    let Some(supervisor) = supervisor else {
+        return ApplyOutcome::Relaunching;
     };
     if matches!(
         &*supervisor.subscribe().borrow(),

@@ -191,6 +191,15 @@ mod shell {
             })
     }
 
+    /// Restart the app after the page has had time to show the outcome.
+    fn restart_soon(app: &tauri::AppHandle) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            handle.restart();
+        });
+    }
+
     #[tauri::command]
     fn daemon_status(state: tauri::State<'_, AppState>) -> AppStatus {
         lock_status(&state).clone()
@@ -209,10 +218,11 @@ mod shell {
     #[tauri::command]
     async fn settings_apply(
         input: SettingsInput,
+        app: tauri::AppHandle,
         state: tauri::State<'_, AppState>,
     ) -> Result<ApplyOutcome, String> {
         ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
-        Ok(apply_settings(
+        let outcome = apply_settings(
             &state.settings,
             state.supervisor.as_ref(),
             &input,
@@ -221,7 +231,11 @@ mod shell {
             computer_name(),
             adb::daemon_adb_path(adb::installed_adb()),
         )
-        .await)
+        .await;
+        if outcome == ApplyOutcome::Relaunching {
+            restart_soon(&app);
+        }
+        Ok(outcome)
     }
 
     #[tauri::command]
@@ -321,11 +335,7 @@ mod shell {
             if let Some(supervisor) = state.supervisor.as_ref() {
                 supervisor.stop().await;
             }
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                handle.restart();
-            });
+            restart_soon(&app);
         }
         Ok(outcome)
     }

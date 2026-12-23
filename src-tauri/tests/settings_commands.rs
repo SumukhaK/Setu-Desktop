@@ -373,7 +373,7 @@ fn pin_saved_for_the_built_in_wss_relay_survives_a_restart() {
 }
 
 #[tokio::test]
-async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
+async fn without_a_supervisor_apply_relaunches_once_a_relay_is_known() {
     let tmp = tempfile::tempdir().unwrap();
     let state = Workspace::Solo.state_dir(tmp.path());
     let store = SettingsStore::new(&state);
@@ -407,8 +407,22 @@ async fn invalid_apply_saves_nothing_and_no_supervisor_saves_for_next_start() {
         None,
     )
     .await;
-    assert_eq!(saved, ApplyOutcome::SavedForNextStart);
+    assert_eq!(saved, ApplyOutcome::Relaunching);
     assert_eq!(store.load(None).label.as_deref(), Some("Desk"));
+
+    // Still no relay anywhere: a restart would change nothing.
+    let no_relay = apply_settings(
+        &store,
+        None,
+        &input("Bench", "", "", ""),
+        None,
+        fake_daemon_path(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(no_relay, ApplyOutcome::SavedForNextStart);
+    assert_eq!(store.load(None).label.as_deref(), Some("Bench"));
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 import { StatusStrip } from "../daemon/StatusStrip";
+import { useDaemonStatus } from "../daemon/status";
 import type { DaemonPort } from "../daemon/status";
 import type { AdbPort, AdbSnapshot } from "../features/adb/adbStatus";
 import { SignIn, signInMessage } from "../features/corporate/SignIn";
@@ -41,6 +42,7 @@ export function WorkspacePage({
   onDismissEnded,
   reconnect,
   onMoveToTray,
+  onOpenSettings,
   mode = "solo",
   org = null,
   relay = null,
@@ -72,6 +74,7 @@ export function WorkspacePage({
   onDismissEnded: (sessionId: string) => void;
   reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
   onMoveToTray?: () => void;
+  onOpenSettings?: () => void;
   mode?: "solo" | "corporate";
   org?: string | null;
   relay?: string | null;
@@ -85,6 +88,8 @@ export function WorkspacePage({
   onSignIn?: () => void;
   label?: string | null;
 }) {
+  const daemon = useDaemonStatus(port);
+  const noRelay = daemon?.state === "not_configured";
   const count = sessions.length;
   const corporate = mode === "corporate";
   const line =
@@ -142,7 +147,19 @@ export function WorkspacePage({
             )}
         </div>
       )}
-      <StatusStrip port={port} />
+      <StatusStrip status={daemon} />
+      {noRelay && onOpenSettings !== undefined && (
+        <section className="card standard-card">
+          <h2>Add a relay to get started</h2>
+          <p>
+            Setu reaches your phone through a relay. Use the same relay address on this computer and
+            on the phone.
+          </p>
+          <button type="button" className="button primary" onClick={onOpenSettings}>
+            Open Settings
+          </button>
+        </section>
+      )}
       {corporate && signedIn === null && onSignIn !== undefined && (
         <SignIn
           org={org}
@@ -186,7 +203,7 @@ export function WorkspacePage({
       )}
       {pairPort !== undefined && !corporate && (
         <>
-          <button type="button" className="button primary" onClick={onPair}>
+          <button type="button" className="button primary" disabled={noRelay} onClick={onPair}>
             <Icon name="plus" />
             Pair new device
           </button>

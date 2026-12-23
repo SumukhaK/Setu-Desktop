@@ -859,6 +859,52 @@ describe("App settings (DT-12)", () => {
   });
 });
 
+describe("App first run without a relay (BF-05)", () => {
+  it("leads to Settings and blocks pairing until a relay is set", async () => {
+    const port: DaemonPort = {
+      current: () => Promise.resolve({ state: "not_configured" }),
+      subscribe: () => Promise.resolve(() => undefined),
+    };
+    render(
+      <App
+        port={port}
+        hubPort={hubPort}
+        pairPort={pairPort}
+        settingsPort={{
+          get: vi.fn(() => new Promise<SettingsView>(() => undefined)),
+          apply: vi.fn(),
+        }}
+      />,
+    );
+
+    const open = await screen.findByRole("button", { name: "Open Settings" });
+    expect(screen.getByRole("button", { name: "Pair new device" })).toBeDisabled();
+
+    fireEvent.click(open);
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toHaveFocus();
+  });
+
+  it("shows no relay card once the service is configured", async () => {
+    const port: DaemonPort = {
+      current: () =>
+        Promise.resolve({ state: "ready", version: "1.1.0", attached: false, generation: 1 }),
+      subscribe: () => Promise.resolve(() => undefined),
+    };
+    render(
+      <App
+        port={port}
+        hubPort={hubPort}
+        pairPort={pairPort}
+        settingsPort={{ get: vi.fn(), apply: vi.fn() }}
+      />,
+    );
+
+    expect(await screen.findByText("Setu service ready · v1.1.0")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pair new device" })).toBeEnabled();
+  });
+});
+
 describe("App audit log (DT-13)", () => {
   it("adds Audit log between Devices and Diagnostics only with an auditPort", async () => {
     const status = vi.fn((): Promise<AuditOutcome> =>
