@@ -9,11 +9,13 @@ export function SessionAdbLine({
   adb,
   port,
   onPairDebugger,
+  onOpenDiagnostics,
 }: {
   session: LiveSession;
   adb: AdbSnapshot | null;
   port: AdbPort | null;
   onPairDebugger?: () => void;
+  onOpenDiagnostics?: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<AdbConnectOutcome | null>(null);
@@ -64,6 +66,11 @@ export function SessionAdbLine({
         <p role="alert" className="notice">
           {message}
         </p>
+      )}
+      {outcome?.outcome === "missing" && onOpenDiagnostics !== undefined && (
+        <button type="button" className="button secondary" onClick={onOpenDiagnostics}>
+          Open Diagnostics
+        </button>
       )}
     </div>
   );

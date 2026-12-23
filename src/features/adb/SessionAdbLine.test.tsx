@@ -136,6 +136,23 @@ describe("SessionAdbLine", () => {
     [{ outcome: "failed", detail: "Connection refused" }, "adb connect failed: Connection refused"],
   ];
 
+  it("leads to Diagnostics only when adb is missing (J3)", async () => {
+    const fake = fakePort();
+    fake.connect.mockResolvedValueOnce({ outcome: "timed_out" });
+    fake.connect.mockResolvedValueOnce({ outcome: "missing" });
+    const open = vi.fn();
+    render(
+      <SessionAdbLine session={session} adb={up([])} port={fake.port} onOpenDiagnostics={open} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect ADB" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Diagnostics" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect ADB" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Diagnostics" }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it.each(failures)("shows the copy for %o", async (outcome, copy) => {
     const fake = fakePort();
     fake.connect.mockResolvedValue(outcome);

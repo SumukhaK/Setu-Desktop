@@ -52,7 +52,11 @@ describe("rejoinViewOf (P14)", () => {
     const s = session({ t1: down(1000) });
     expect(rejoinViewOf(s, 201000, nobody, null)).toEqual({ kind: "holding" });
     const sdkLost = session({ t1: lost(92000) });
-    expect(rejoinViewOf(sdkLost, 92000, nobody, null)).toEqual({ kind: "lost", tunnelId: "t1" });
+    expect(rejoinViewOf(sdkLost, 92000, nobody, null)).toEqual({
+      kind: "lost",
+      tunnelId: "t1",
+      refused: false,
+    });
   });
 
   it("picks the latest non-dismissed lost tunnel against the latest up tunnel", () => {
@@ -60,7 +64,11 @@ describe("rejoinViewOf (P14)", () => {
     expect(rejoinViewOf(lostOlder, 1000, nobody, null)).toEqual({ kind: "none" });
 
     const lostNewer = session({ a: up(100), b: lost(200) });
-    expect(rejoinViewOf(lostNewer, 1000, nobody, null)).toEqual({ kind: "lost", tunnelId: "b" });
+    expect(rejoinViewOf(lostNewer, 1000, nobody, null)).toEqual({
+      kind: "lost",
+      tunnelId: "b",
+      refused: false,
+    });
     expect(rejoinViewOf(lostNewer, 1000, new Set(["b"]), null)).toEqual({ kind: "none" });
 
     const dismissedButDown = session({ a: down(100), b: lost(200) });
@@ -73,9 +81,21 @@ describe("rejoinViewOf (P14)", () => {
     const sdkLost = session({ t1: lost(1000) });
     expect(rejoinViewOf(sdkLost, 2000, nobody, 2000)).toEqual({ kind: "none" });
     expect(rejoinViewOf(sdkLost, 2000, nobody, 1001)).toEqual({ kind: "none" });
-    expect(rejoinViewOf(sdkLost, 2000, nobody, 1000)).toEqual({ kind: "lost", tunnelId: "t1" });
-    expect(rejoinViewOf(sdkLost, 2000, nobody, 500)).toEqual({ kind: "lost", tunnelId: "t1" });
-    expect(rejoinViewOf(sdkLost, 2000, nobody, null)).toEqual({ kind: "lost", tunnelId: "t1" });
+    expect(rejoinViewOf(sdkLost, 2000, nobody, 1000)).toEqual({
+      kind: "lost",
+      tunnelId: "t1",
+      refused: false,
+    });
+    expect(rejoinViewOf(sdkLost, 2000, nobody, 500)).toEqual({
+      kind: "lost",
+      tunnelId: "t1",
+      refused: false,
+    });
+    expect(rejoinViewOf(sdkLost, 2000, nobody, null)).toEqual({
+      kind: "lost",
+      tunnelId: "t1",
+      refused: false,
+    });
   });
 
   it("still holds when a superseded lost tunnel sits beside a down tunnel", () => {

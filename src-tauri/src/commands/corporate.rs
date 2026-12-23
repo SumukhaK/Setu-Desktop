@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -9,8 +10,9 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::commands::session::PendingConnect;
-use crate::daemon::{CorporateFlags, DaemonConfig, DaemonState, Supervisor};
+use crate::commands::quit::end_all_sessions;
+use crate::commands::session::{cancel_pending, PendingConnect};
+use crate::daemon::{CorporateFlags, DaemonConfig, DaemonState, RestartOutcome, Supervisor};
 use crate::events::parse_session_list;
 use crate::identity::profile::CorporateProfile;
 use crate::identity::rotation::{self, TickOutcome, TickRequest};
@@ -471,6 +473,10 @@ pub enum SwitchOutcome {
 
 /// The pure switch: list live sessions, check the pending slot, persist the
 /// choice. The wrapper owns stopping and restarting the app.
+///
+/// Without a running service there is no session to protect, so the switch
+/// goes ahead. A fresh install has no Solo relay and starts no service, and
+/// that must not keep anyone out of Corporate.
 pub async fn workspace_switch(
     client: Option<RpcClient>,
     pending: &PendingConnect,
@@ -478,20 +484,19 @@ pub async fn workspace_switch(
     store: &WorkspaceStore,
     mode: WorkspaceMode,
 ) -> SwitchOutcome {
-    let Some(client) = client else {
-        return SwitchOutcome::Unavailable;
-    };
-    let sessions = match client.call("session.list", None).await {
-        Ok(value) => match parse_session_list(&value) {
-            Ok(sessions) => sessions,
+    if let Some(client) = client {
+        let sessions = match client.call("session.list", None).await {
+            Ok(value) => match parse_session_list(&value) {
+                Ok(sessions) => sessions,
+                Err(_) => return SwitchOutcome::Unavailable,
+            },
             Err(_) => return SwitchOutcome::Unavailable,
-        },
-        Err(_) => return SwitchOutcome::Unavailable,
-    };
-    if !sessions.is_empty() {
-        return SwitchOutcome::LiveSessions {
-            count: sessions.len(),
         };
+        if !sessions.is_empty() {
+            return SwitchOutcome::LiveSessions {
+                count: sessions.len(),
+            };
+        }
     }
     if pending.is_pending() {
         return SwitchOutcome::PendingConnect;
@@ -509,6 +514,57 @@ pub fn ensure_settings_allowed(corporate: bool) -> Result<(), &'static str> {
         Err(MANAGED_SETTINGS)
     } else {
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum SignOutOutcome {
+    SignedOut,
+    /// The token is gone from this computer, but a daemon this app didn't
+    /// start keeps its copy in memory until it stops.
+    SignedOutNotOwned,
+    /// A sign-in is waiting for the browser.
+    InProgress,
+    Failed,
+}
+
+pub struct SignOutRequest<'a> {
+    pub supervisor: &'a Supervisor,
+    pub config: DaemonConfig,
+    pub identity_file: &'a Path,
+    pub flight: &'a SignInFlight,
+    pub pending: &'a PendingConnect,
+    pub rotation: &'a Mutex<Option<RotationHandle>>,
+}
+
+/// Forget this computer's corporate credential: stop the refresh, end every
+/// session, empty the identity file, then restart the daemon, because v1.1.0
+/// has no call that clears the token it holds in memory.
+pub async fn sign_out(request: SignOutRequest<'_>) -> SignOutOutcome {
+    let Some(_flight) = request.flight.try_begin() else {
+        return SignOutOutcome::InProgress;
+    };
+    cancel_pending(request.pending);
+    let rotation = request
+        .rotation
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(rotation) = rotation {
+        rotation.stop().await;
+    }
+    let client = match &*request.supervisor.subscribe().borrow() {
+        DaemonState::Ready { client, .. } => Some(client.clone()),
+        _ => None,
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), end_all_sessions(client)).await;
+    if token_file::write(request.identity_file, "").is_err() {
+        return SignOutOutcome::Failed;
+    }
+    match request.supervisor.restart_with(request.config).await {
+        RestartOutcome::Restarting => SignOutOutcome::SignedOut,
+        RestartOutcome::NotOwned => SignOutOutcome::SignedOutNotOwned,
     }
 }
 
@@ -541,6 +597,13 @@ pub struct RotationHandle {
 }
 
 impl RotationHandle {
+    /// Cancel the task and wait until it has ended, so a refresh that is
+    /// writing the identity file can't overwrite what the caller does next.
+    pub async fn stop(mut self) {
+        self.cancel();
+        let _ = self.task.await;
+    }
+
     /// Stop the task; cancelling a finished task is harmless.
     pub fn cancel(&mut self) {
         if let Some(sender) = self.cancel.take() {
@@ -550,11 +613,39 @@ impl RotationHandle {
     }
 }
 
+/// One refresh over the daemon connection that is live now. Without one the
+/// refresh token is not spent.
+async fn refresh_once(
+    client: Option<RpcClient>,
+    http: &reqwest::Client,
+    profile: &CorporateProfile,
+    public_key: &str,
+    identity_file: &Path,
+    refresh_token: &str,
+) -> TickOutcome {
+    let Some(client) = client else {
+        return TickOutcome::NeedsSignIn;
+    };
+    rotation::tick(TickRequest {
+        http,
+        profile,
+        public_key,
+        client: &client,
+        identity_file,
+        refresh_token,
+    })
+    .await
+}
+
 /// Refresh five minutes before expiry; on a failure retry once after 60 s,
 /// then emit `needs_sign_in` and stop. Refresh tokens stay in memory.
+///
+/// `client` is asked for the current daemon connection at every refresh: the
+/// daemon can restart between two refreshes, and the old connection dies with
+/// it.
 pub fn start_rotation(
     profile: CorporateProfile,
-    client: RpcClient,
+    client: impl Fn() -> Option<RpcClient> + Send + 'static,
     identity_file: PathBuf,
     public_key: String,
     expires_at: String,
@@ -579,28 +670,28 @@ pub fn start_rotation(
                 _ = &mut cancelled => return,
                 _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
             }
-            let mut outcome = rotation::tick(TickRequest {
-                http: &http,
-                profile: &profile,
-                public_key: &public_key,
-                client: &client,
-                identity_file: &identity_file,
-                refresh_token: &refresh_token,
-            })
+            let mut outcome = refresh_once(
+                client(),
+                &http,
+                &profile,
+                &public_key,
+                &identity_file,
+                &refresh_token,
+            )
             .await;
             if matches!(&outcome, TickOutcome::NeedsSignIn) {
                 tokio::select! {
                     _ = &mut cancelled => return,
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 }
-                outcome = rotation::tick(TickRequest {
-                    http: &http,
-                    profile: &profile,
-                    public_key: &public_key,
-                    client: &client,
-                    identity_file: &identity_file,
-                    refresh_token: &refresh_token,
-                })
+                outcome = refresh_once(
+                    client(),
+                    &http,
+                    &profile,
+                    &public_key,
+                    &identity_file,
+                    &refresh_token,
+                )
                 .await;
             }
             match outcome {

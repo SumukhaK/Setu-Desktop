@@ -4,16 +4,19 @@ import type { Clock } from "../../state/clock";
 import type { LiveSession } from "../../state/sessionStore";
 import { attachmentOf } from "../adb/adbStatus";
 import type { AdbSnapshot, Attachment } from "../adb/adbStatus";
+import type { WorkspaceMode } from "../corporate/corporatePort";
 import { nextWakeAt, rejoinViewOf } from "./rejoinMachine";
 
 export function RejoinBanner({
   session,
   adb,
   clock,
+  mode = "solo",
 }: {
   session: LiveSession;
   adb: AdbSnapshot | null;
   clock: Clock;
+  mode?: WorkspaceMode;
 }) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [tick, redraw] = useState(0);
@@ -72,7 +75,11 @@ export function RejoinBanner({
   if (view.kind === "lost") {
     return (
       <div role="alert" className="notice warning">
-        <p>{"The phone is unreachable. ADB will need to reattach when it's back."}</p>
+        <p>
+          {mode === "corporate" && view.refused
+            ? "The connection was refused and won't be restored. Your organization may have changed your access. Disconnect, then connect again from Devices."
+            : "The phone is unreachable. ADB will need to reattach when it's back."}
+        </p>
         <button
           type="button"
           className="button quiet"

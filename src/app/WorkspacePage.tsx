@@ -7,7 +7,9 @@ import type {
   CorporateProblem,
   CorporateSignedIn,
   SignInOutcome,
+  SignOutOutcome,
 } from "../features/corporate/corporatePort";
+import { SignOut } from "../features/corporate/SignOut";
 import { PairDialog } from "../features/pair/PairDialog";
 import type { PairAdbPort } from "../features/pair-adb/pairAdbPort";
 import type { ConnectOutcome, PairPort } from "../features/pair/pairPort";
@@ -55,6 +57,8 @@ export function WorkspacePage({
   signInBusy = false,
   tokenRejected = false,
   onSignIn,
+  onSignOut,
+  onOpenDiagnostics,
   label = null,
 }: {
   port: DaemonPort;
@@ -87,6 +91,8 @@ export function WorkspacePage({
   signInBusy?: boolean;
   tokenRejected?: boolean;
   onSignIn?: () => void;
+  onSignOut?: () => Promise<SignOutOutcome>;
+  onOpenDiagnostics?: () => void;
   label?: string | null;
 }) {
   const daemon = useDaemonStatus(port);
@@ -126,6 +132,13 @@ export function WorkspacePage({
           </button>
         )}
       </header>
+      {corporate && onSignOut !== undefined && (
+        <SignOut
+          signedIn={signedIn !== null || needsSignIn}
+          liveDeviceIds={sessions.map((session) => session.deviceId)}
+          onSignOut={onSignOut}
+        />
+      )}
       {problem === "profile" && (
         <p role="alert" className="notice">
           Corporate configuration is missing or invalid. Ask your IT administrator.
@@ -197,6 +210,8 @@ export function WorkspacePage({
           clock={clock}
           adbPort={adbPort}
           pairAdbPort={pairAdbPort}
+          onOpenDiagnostics={onOpenDiagnostics}
+          mode={mode}
           sessionPort={sessionPort}
           clipboard={clipboard}
         />

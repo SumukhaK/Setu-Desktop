@@ -192,4 +192,19 @@ describe("RejoinBanner", () => {
       "Phone connection interrupted. Setu is holding this session while it reconnects.",
     );
   });
+
+  it("says a refused corporate rejoin won't recover, without guessing the reason", () => {
+    const refused = session({ t1: { state: "lost", reason: "rejoin_refused", at: 1000 } });
+    const { rerender } = render(
+      <RejoinBanner session={refused} adb={null} clock={clock} mode="corporate" />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The connection was refused and won't be restored.",
+    );
+
+    rerender(
+      <RejoinBanner session={session({ t2: lost })} adb={null} clock={clock} mode="corporate" />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The phone is unreachable.");
+  });
 });

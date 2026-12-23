@@ -3,7 +3,7 @@ import type { LiveSession } from "../../state/sessionStore";
 export const HOLD_AFTER_MS = 10_000;
 
 export type RejoinView =
-  { kind: "none" } | { kind: "holding" } | { kind: "lost"; tunnelId: string };
+  { kind: "none" } | { kind: "holding" } | { kind: "lost"; tunnelId: string; refused: boolean };
 
 export function rejoinViewOf(
   session: LiveSession,
@@ -11,7 +11,7 @@ export function rejoinViewOf(
   dismissed: ReadonlySet<string>,
   attachedSince: number | null,
 ): RejoinView {
-  let latestLost: { tunnelId: string; at: number } | null = null;
+  let latestLost: { tunnelId: string; at: number; refused: boolean } | null = null;
   let latestUpAt: number | null = null;
   let holding = false;
 
@@ -25,7 +25,11 @@ export function rejoinViewOf(
         continue;
       }
       if (!dismissed.has(tunnelId) && (latestLost === null || tunnel.at > latestLost.at)) {
-        latestLost = { tunnelId, at: tunnel.at };
+        latestLost = {
+          tunnelId,
+          at: tunnel.at,
+          refused: tunnel.reason === "rejoin_refused",
+        };
       }
     } else if (tunnel.state === "up") {
       if (latestUpAt === null || tunnel.at > latestUpAt) {
@@ -37,7 +41,7 @@ export function rejoinViewOf(
   }
 
   if (latestLost !== null && (latestUpAt === null || latestLost.at > latestUpAt)) {
-    return { kind: "lost", tunnelId: latestLost.tunnelId };
+    return { kind: "lost", tunnelId: latestLost.tunnelId, refused: latestLost.refused };
   }
   return holding ? { kind: "holding" } : { kind: "none" };
 }

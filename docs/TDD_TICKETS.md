@@ -42,6 +42,12 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] BF-05 · First run without a relay is a dead end · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
 - [x] BF-06 · An old end notice returns after a later Disconnect · Done in [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75)
 - [x] BF-07 · Clearing the relay keeps the old one running · Done in [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76)
+- [x] DT-18 · Corporate sign-out, Corporate Settings and recovery messages · Done in [#78](https://github.com/SumukhaK/Setu-Desktop/pull/78)
+- [x] BF-08 · Corporate can't be opened on a fresh install · Done in [#78](https://github.com/SumukhaK/Setu-Desktop/pull/78)
+- [ ] DT-19 · Saved devices on the Workspace page
+- [ ] DT-20 · Relays with a private certificate authority
+- [ ] DT-21 · Audit log: choose the folder, and audit in Solo
+- [ ] BF-09 · A service left over from a crash can't be restarted or stopped
 
 ---
 
@@ -304,6 +310,21 @@ The repos are still wireframes, so the tickets fix a stack. Change it once, here
 - **Tests first:** checksum mismatch fails the fetch; the bundled app resolves the sidecar path on each OS (CI matrix or documented manual check).
 - **SDK binding:** none (release assets of `SumukhaK/Setu` v1.1.0).
 
+### DT-18 · Corporate sign-out, Corporate Settings and recovery messages
+- **Sign-out:** **Sign out** on the Corporate Workspace page asks first when sessions are live. Native code stops the refresh timer, ends the sessions, empties the identity file and restarts the daemon, because v1.1.0 has no RPC that clears a token held in memory. An attached daemon keeps its token until it stops, and the page says so (`signed_out_not_owned`).
+- **Settings:** the page is also shown in Corporate. Only the computer name can be changed there; relay, pin and proxy are replaced by a "Managed by your organization" card, and `settings_apply_label` accepts nothing else.
+- **Messages:** the J4 copy, a banner for a rejoin the relay refused (access removed), and **Open Diagnostics** when adb is missing.
+- **Refresh:** each token refresh asks for the daemon running at that moment, so it still works after a restart.
+
+### DT-19 · Saved devices on the Workspace page
+- The Workspace page shows the device list (Solo) or the granted devices (Corporate, signed in), so connecting again doesn't need the Devices page. Shown only while the daemon is Ready.
+
+### DT-20 · Relays with a private certificate authority
+- An optional CA file (PEM) for a `wss` relay, passed as `--relay-ca`, in Solo Settings and as `relay_ca` in the corporate profile. Checked when applied; a file that later disappears must not reset the other settings.
+
+### DT-21 · Audit log: choose the folder, and audit in Solo
+- **Choose folder** beside the Downloads export, with the same file names and the same `-tampered` mark. A Solo setting, off by default, that starts the daemon with `--audit on`.
+
 ## 5a. Upkeep tickets (2026-11-22 audit)
 
 Found by the audit of main @ `641d0a3` (DT-01..DT-07) against these tickets, `JOURNEYS.md`, `SCREENS.md`, the prototype and Setu-SDK v1.1.0. The audit also ran the merged Rust core (supervisor, event hub, pairing, stop) against a real `setu-daemon` v1.1.0, relay and phone agent built from tag `v1.1.0`:
@@ -472,6 +493,14 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Found:** 2026-12-23 on Windows. Clearing the relay in Settings and pressing **Apply and restart** says "They apply the next time Setu starts", and the service keeps using the old relay.
 - **Root cause:** with no relay there is no daemon config, and `apply_settings` returned `SavedForNextStart` before looking at the running supervisor.
 - **Fix:** end the sessions (the page already asks first), stop the daemon this app started and relaunch into the no-relay page. An attached daemon still gets `SavedNotOwned`.
+
+### BF-08 · Corporate can't be opened on a fresh install
+- **Found:** 2026-12-23 in the real app. With a corporate profile and no Solo relay, choosing the organization says "Couldn't switch workspaces".
+- **Root cause:** `workspace_switch` needed a daemon to list sessions, and with no relay none is running.
+- **Fix:** no running daemon means no sessions, so the switch goes ahead. A daemon that is running but doesn't answer still blocks it. The picker also showed the organization's name in Solo; it now says "Solo".
+
+### BF-09 · A service left over from a crash can't be restarted or stopped
+- **Found:** 2026-12-23. If the app is killed, its daemon keeps running and the next start attaches to it. Settings then says "quit Setu and open it again", but quitting never stops an attached daemon, so the change is never applied.
 
 ## 6. Setu-mobile tickets (in order)
 
