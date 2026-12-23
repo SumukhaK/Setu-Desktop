@@ -15,6 +15,7 @@ import { EndedNotice } from "../features/session/EndedNotice";
 import { SessionCard } from "../features/session/SessionCard";
 import type { SessionPort } from "../features/session/sessionPort";
 import type { Clock } from "../state/clock";
+import { endedKey } from "../state/sessionStore";
 import type { EndedSession, LiveSession } from "../state/sessionStore";
 import { Icon } from "./Icon";
 
@@ -71,7 +72,7 @@ export function WorkspacePage({
   pairDraft: string;
   onPairDraftChange: (value: string) => void;
   ended: readonly EndedSession[];
-  onDismissEnded: (sessionId: string) => void;
+  onDismissEnded: (session: EndedSession) => void;
   reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
   onMoveToTray?: () => void;
   onOpenSettings?: () => void;
@@ -177,11 +178,13 @@ export function WorkspacePage({
       <p>{line}</p>
       {ended.map((session) => (
         <EndedNotice
-          key={session.sessionId}
+          key={endedKey(session)}
           ended={session}
           canReconnect={reconnect !== undefined && session.deviceId !== null}
           reconnect={reconnect ?? noReconnect}
-          onDismiss={onDismissEnded}
+          onDismiss={() => {
+            onDismissEnded(session);
+          }}
           mode={mode}
           onSignIn={corporate ? onSignIn : undefined}
         />

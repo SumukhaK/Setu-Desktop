@@ -86,6 +86,11 @@ export interface SessionStoreState {
   ended: EndedSession[];
 }
 
+/** Session ids restart at `s1` with the daemon, so the end time is part of the key. */
+export function endedKey(session: EndedSession): string {
+  return `${session.sessionId}@${String(session.at)}`;
+}
+
 const MAX_ENDED = 20;
 
 export const initialState: SessionStoreState = {
@@ -97,6 +102,27 @@ export const initialState: SessionStoreState = {
 };
 
 export function reduce(
+  state: SessionStoreState,
+  message: HubMessage,
+  now: number,
+): SessionStoreState {
+  return dropSuperseded(reduceMessage(state, message, now));
+}
+
+/**
+ * An ended session is news only until its device has a live session again.
+ * Dropping it, not just hiding it, keeps an old "ended on the phone" from
+ * coming back when the later session closes normally (BF-06).
+ */
+function dropSuperseded(state: SessionStoreState): SessionStoreState {
+  const liveDevices = new Set(Object.values(state.live).map((session) => session.deviceId));
+  const ended = state.ended.filter(
+    (session) => session.deviceId === null || !liveDevices.has(session.deviceId),
+  );
+  return ended.length === state.ended.length ? state : { ...state, ended };
+}
+
+function reduceMessage(
   state: SessionStoreState,
   message: HubMessage,
   now: number,
