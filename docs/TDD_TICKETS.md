@@ -40,6 +40,7 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] BF-03 · Installed Windows app opens console windows for the daemon and adb · Done in [#73](https://github.com/SumukhaK/Setu-Desktop/pull/73)
 - [x] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
 - [x] BF-05 · First run without a relay is a dead end · Done in [#74](https://github.com/SumukhaK/Setu-Desktop/pull/74)
+- [x] BF-06 · An old end notice returns after a later Disconnect · Done in [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75)
 
 ---
 
@@ -459,6 +460,12 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost). Pairing dialog, seen in the same run: focus the code field on open and submit with Enter.
 - **Tests first:** the link and the disabled button; the apply outcome for no supervisor with and without an effective relay.
 
+### BF-06 · An old end notice returns after a later Disconnect
+- **Done:** [#75](https://github.com/SumukhaK/Setu-Desktop/pull/75).
+- **Found:** 2026-12-23 on Windows with a POCO F1. End a session on the phone, reconnect, then press **Disconnect** on the desktop: the page says "The session was ended on the phone. Reason: ended_on_device".
+- **Root cause:** `App` only hid an ended notice while its device had a live session. When the later session closed normally the filter let the old notice through again. Dismissals were also keyed by session id, which restarts at `s1` with the daemon, so a dismissal could hide a later session's notice.
+- **Fix:** the store drops a device's ended sessions as soon as it has a live one; dismissals use the id plus the end time.
+
 ## 6. Setu-mobile tickets (in order)
 
 ### AT-01 · Project scaffold and SDK test seam
@@ -518,5 +525,5 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 
 - **Org token service** (required before DT-14 ships): takes an OIDC identity plus `identity.public_key` and returns an EdDSA Setu JWT with `cnf.key` binding and a short expiry; the refresher writes `--identity-file`.
 - **EMM rollout guide:** push per-device policy from `GET /v1/policy?device=<id>`; `relay_pin` mandatory in corporate.
-- **SDK v1.1.1 requests:** (1) `peer_user` (verified subject) and `peer_fingerprint` on `session_open` / `DeviceSession`; (2) `transport` on `session_up` or a `stream_open` event; (3) `expires_at` on `SessionInfo` / `session_up` when a cap applies; (4) solo `trustedDesktops()` / `revokeDesktop()` on the phone; (5) a daemon `shutdown` RPC (or exit when the last authenticated client asks), so Quit can stop a daemon the app attached to rather than spawned.
+- **SDK v1.1.1 requests:** (1) `peer_user` (verified subject) and `peer_fingerprint` on `session_open` / `DeviceSession`; (2) `transport` on `session_up` or a `stream_open` event; (3) `expires_at` on `SessionInfo` / `session_up` when a cap applies; (4) solo `trustedDesktops()` / `revokeDesktop()` on the phone; (5) a daemon `shutdown` RPC (or exit when the last authenticated client asks), so Quit can stop a daemon the app attached to rather than spawned; (6) `session.stop` should tell the phone. `SetuSession.Stop` cancels the context and `RunDesktop` runs `closeAll("")`, which closes each tunnel without a close record, so the phone waits out the 90 s rejoin window showing "Path: reconnecting" (read in `core/internal/engine/{connect,tunnel}.go` and seen on a POCO F1, 2026-12-23). Item 2 is also why the desktop shows "Path unknown" in Solo while the phone already shows `relay-tcp`: `session_up` carries only `addr` and `device_id`.
 - **Device lab gate** before enabling DT-10 by default: Pixel (Android 15, Wi-Fi), Samsung (Android 14), Xiaomi (Android 10 tcpip, cellular), and one ColorOS phone. Cover pairing, a 60 s airplane-mode outage, `endSession`, and session cap expiry.

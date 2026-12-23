@@ -30,6 +30,7 @@ import type { PairAdbPort } from "./features/pair-adb/pairAdbPort";
 import type { SessionPort } from "./features/session/sessionPort";
 import { systemClock } from "./state/clock";
 import type { Clock } from "./state/clock";
+import { endedKey } from "./state/sessionStore";
 import { useSessions } from "./state/useSessions";
 import type { SessionHubPort } from "./state/useSessions";
 
@@ -114,10 +115,7 @@ export function App({
     items.push("settings");
   }
   const endedNotices = sessions.ended.filter(
-    (session) =>
-      session.reason !== "closed" &&
-      !dismissedEnded.has(session.sessionId) &&
-      (session.deviceId === null || !live.some((active) => active.deviceId === session.deviceId)),
+    (session) => session.reason !== "closed" && !dismissedEnded.has(endedKey(session)),
   );
 
   useEffect(() => {
@@ -367,8 +365,8 @@ export function App({
           pairDraft={pairDraft}
           onPairDraftChange={setPairDraft}
           ended={endedNotices}
-          onDismissEnded={(sessionId) => {
-            setDismissedEnded((current) => new Set(current).add(sessionId));
+          onDismissEnded={(session) => {
+            setDismissedEnded((current) => new Set(current).add(endedKey(session)));
           }}
           reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
           mode={mode}

@@ -542,6 +542,46 @@ describe("App end states and Reconnect (UK-03)", () => {
     expect(await screen.findByRole("article")).toBeInTheDocument();
   });
 
+  it("does not bring an old phone-side end back after a later Disconnect (BF-06)", async () => {
+    const { hub, push } = fakeHub();
+    render(<App port={daemonPort} hubPort={hub} devicesPort={fakeDevicesPort()} />);
+    pushSnapshot(push);
+    pushEvent(push, peerClosed("ended_on_device"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    pushEvent(push, {
+      type: "session_up",
+      session: "s2",
+      addr: "127.0.0.1:41378",
+      device_id: "dev-1",
+    });
+    expect(await screen.findByRole("article")).toBeInTheDocument();
+    pushEvent(push, { type: "session_down", session: "s2", abnormal: false });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("article")).toBeNull();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a dismissal does not hide a later session that reuses the id (BF-06)", async () => {
+    let now = 0;
+    const clock = { now: () => now };
+    const { hub, push } = fakeHub();
+    render(<App port={daemonPort} hubPort={hub} clock={clock} />);
+    pushSnapshot(push);
+    pushEvent(push, peerClosed("User ended"));
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // A restarted daemon counts sessions from s1 again.
+    now = 1000;
+    pushSnapshot(push);
+    expect(await screen.findByRole("article")).toBeInTheDocument();
+    pushEvent(push, peerClosed("Second end"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Reason: Second end");
+  });
+
   it("keeps a dismissed notice hidden after a Devices round trip", async () => {
     const { hub, push } = fakeHub();
     render(<App port={daemonPort} hubPort={hub} devicesPort={fakeDevicesPort()} />);
