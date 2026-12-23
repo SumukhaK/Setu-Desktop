@@ -67,11 +67,13 @@ pub fn corporate_config(
         label: saved_label.or(computer_name),
         adb_path,
         relay_pin: Some(profile.relay_pin.clone()),
+        relay_ca: profile.relay_ca.clone(),
         proxy: None,
         corporate: Some(CorporateFlags {
             identity_file,
             policy_file: profile.policy_file.clone(),
         }),
+        audit: false,
     }
 }
 

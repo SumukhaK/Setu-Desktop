@@ -15,11 +15,14 @@ use super::ready_line::parse;
 use super::workspace::{
     read_attach_record, remove_attach_record, write_attach_record, AttachRecord, Workspace,
 };
-use crate::process::hide_console;
+use crate::process::{can_stop_program, hide_console, stop_program};
 use crate::rpc::{Notification, RpcClient, SetuError};
 
 /// Consecutive failed attempts before the supervisor gives up.
 const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+
+/// How long a stopped leftover daemon gets to close its connection.
+const LEFTOVER_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How the supervisor behaves: timeouts and backoff. Tests pass small values.
 #[derive(Clone)]
@@ -85,6 +88,7 @@ struct SupervisorShared {
     control: std::sync::Mutex<Option<mpsc::Sender<Control>>>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     state_dir: PathBuf,
+    daemon_path: PathBuf,
     options: SupervisorOptions,
     next_generation: Arc<AtomicU64>,
 }
@@ -102,6 +106,7 @@ impl Supervisor {
         let state_tx = Arc::new(watch::Sender::new(DaemonState::Starting));
         let (control_tx, control_rx) = mpsc::channel(1);
         let next_generation = Arc::new(AtomicU64::new(1));
+        let daemon_path = config.daemon_path.clone();
         let task = tokio::spawn(run(
             state_dir.clone(),
             config,
@@ -116,6 +121,7 @@ impl Supervisor {
                 control: std::sync::Mutex::new(Some(control_tx)),
                 task: tokio::sync::Mutex::new(Some(task)),
                 state_dir,
+                daemon_path,
                 options,
                 next_generation,
             }),
@@ -127,13 +133,24 @@ impl Supervisor {
         self.shared.state_tx.subscribe()
     }
 
-    /// Restart with a new config if this supervisor owns the daemon. An
-    /// attached daemon is never killed or restarted.
+    /// Whether this supervisor may stop the running daemon: one it spawned, or
+    /// one that an earlier run of the app left behind (BF-09). Only the app
+    /// writes attach records, so the recorded pid counts as ours once it proves
+    /// to run the daemon program. Any other daemon is left alone.
+    pub fn can_stop(&self) -> bool {
+        match &*self.shared.state_tx.subscribe().borrow() {
+            DaemonState::Ready {
+                attached: true,
+                pid,
+                ..
+            } => can_stop_program(*pid, &self.shared.daemon_path),
+            _ => true,
+        }
+    }
+
+    /// Restart with a new config if this supervisor may stop the daemon.
     pub async fn restart_with(&self, config: DaemonConfig) -> RestartOutcome {
-        if matches!(
-            &*self.shared.state_tx.subscribe().borrow(),
-            DaemonState::Ready { attached: true, .. }
-        ) {
+        if !self.can_stop() {
             return RestartOutcome::NotOwned;
         }
 
@@ -179,9 +196,9 @@ impl Supervisor {
         RestartOutcome::Restarting
     }
 
-    /// Stop: kill the spawned child and wait for it, or drop an attached
-    /// client; remove the attach record only if this supervisor spawned
-    /// that pid; publish `Stopped`. Dropping a `Supervisor` without
+    /// Stop: kill the spawned child or a leftover daemon and wait for it, or
+    /// drop the client of a daemon that isn't ours; remove the attach record
+    /// only when the daemon was stopped; publish `Stopped`. Dropping a `Supervisor` without
     /// `stop()` never kills the daemon (P17).
     pub async fn stop(&self) {
         let sender = self
@@ -438,19 +455,33 @@ enum SuperviseOutcome {
 /// asks the task loop to start again with the new config.
 async fn supervise(
     child: &mut Option<Child>,
+    pid: u32,
+    daemon_path: &Path,
     notifications: &mut mpsc::UnboundedReceiver<Notification>,
     control_rx: &mut mpsc::Receiver<Control>,
     state_tx: &watch::Sender<DaemonState>,
     state_dir: &Path,
-    owns_record: bool,
 ) -> SuperviseOutcome {
     tokio::select! {
         control = control_signal(control_rx) => {
-            if let Some(mut child) = child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            if owns_record {
+            let stopped = match child.take() {
+                Some(mut child) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    true
+                }
+                // The closed connection proves that the pid was this daemon.
+                None => {
+                    stop_program(pid, daemon_path)
+                        && tokio::time::timeout(
+                            LEFTOVER_STOP_TIMEOUT,
+                            connection_end(notifications),
+                        )
+                        .await
+                        .is_ok()
+                }
+            };
+            if stopped {
                 remove_attach_record(state_dir);
             }
             match control {
@@ -568,11 +599,12 @@ async fn run(
                 // as attempt 1 again.
                 match supervise(
                     &mut child,
+                    pid,
+                    &config.daemon_path,
                     &mut notifications,
                     &mut control_rx,
                     &state_tx,
                     &state_dir,
-                    owns_record,
                 )
                 .await
                 {

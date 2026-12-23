@@ -24,7 +24,7 @@ export function integrityView(integrity: Integrity): [string, Tone, string] {
 export function statusProblem(outcome: Exclude<AuditOutcome, { outcome: "status" }>): string {
   switch (outcome.outcome) {
     case "disabled":
-      return "Audit is off for this workspace.";
+      return "Audit is off for this workspace. You can turn it on in Settings.";
     case "not_ready":
       return "The Setu service isn't ready. Try again when it is.";
     case "timed_out":
@@ -52,7 +52,9 @@ export function exportText(outcome: ExportOutcome): string {
       return "The report took too long. Try again.";
     case "failed":
       return "Couldn't create the report. Try again.";
+    case "cancelled":
+      return "No folder chosen, so the report wasn't saved.";
     case "save_failed":
-      return "Couldn't save the report to Downloads. Try again.";
+      return "Couldn't save the report there. Choose another folder.";
   }
 }

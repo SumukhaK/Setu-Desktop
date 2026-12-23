@@ -800,8 +800,10 @@ async fn stopping_after_an_attached_switch_leaves_the_daemon_reachable() {
         label: None,
         adb_path: None,
         relay_pin: None,
+        relay_ca: None,
         proxy: None,
         corporate: None,
+        audit: false,
     };
     let supervisor = Supervisor::start(
         Workspace::Solo,
@@ -882,8 +884,10 @@ async fn a_state_published_before_a_subscriber_is_kept() {
         label: None,
         adb_path: None,
         relay_pin: None,
+        relay_ca: None,
         proxy: None,
         corporate: None,
+        audit: false,
     };
     let supervisor = Supervisor::start(
         Workspace::Solo,
@@ -1067,6 +1071,7 @@ fn config_profile() -> CorporateProfile {
         org_slug: "northstar-qa".into(),
         relay: "wss://relay.northstar.example:7000".into(),
         relay_pin: pin(),
+        relay_ca: Some(PathBuf::from("relay-ca.pem")),
         policy_file: PathBuf::from("policy.json"),
         authorization_endpoint: "https://idp.northstar.example/authorize".into(),
         token_endpoint: "https://idp.northstar.example/token".into(),

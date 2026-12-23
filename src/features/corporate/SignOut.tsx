@@ -7,7 +7,7 @@ function signOutMessage(outcome: SignOutOutcome): string | null {
     case "signed_out":
       return null;
     case "signed_out_not_owned":
-      return "Signed out. Setu is using a service it didn't start, and that service keeps your sign-in until it stops. Restart this computer to clear it.";
+      return "Signed out. Setu is using a service it can't restart, and that service keeps your sign-in until it stops. Restart this computer to clear it.";
     case "in_progress":
       return "Finish or cancel the browser sign-in first.";
     case "failed":
@@ -32,6 +32,12 @@ export function SignOut({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // A sign-in that goes away while the question is open answers it; the
+  // dialog must not come back at the next sign-in.
+  if (!signedIn && confirming) {
+    setConfirming(false);
+  }
 
   useEffect(() => {
     if (!confirming) {
@@ -86,7 +92,7 @@ export function SignOut({
           {message}
         </p>
       )}
-      {signedIn && confirming && (
+      {confirming && (
         <div
           role="alertdialog"
           aria-labelledby="sign-out-title"

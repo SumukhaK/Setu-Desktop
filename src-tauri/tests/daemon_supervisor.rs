@@ -54,8 +54,10 @@ fn config() -> DaemonConfig {
         label: None,
         adb_path: None,
         relay_pin: None,
+        relay_ca: None,
         proxy: None,
         corporate: None,
+        audit: false,
     }
 }
 
@@ -580,6 +582,84 @@ fn p17_daemon_survives_runtime_shutdown() {
         std::thread::sleep(Duration::from_millis(100));
     }
     panic!("the daemon was still reachable after the cleanup kill");
+}
+
+/// Spawn a daemon and lose the app around it, as a crash would.
+fn leave_a_daemon_behind(app_data: &Path) -> AttachRecord {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let supervisor = Supervisor::start(
+            Workspace::Solo,
+            app_data.to_path_buf(),
+            config(),
+            fast_options(),
+        );
+        wait_ready(&mut supervisor.subscribe()).await;
+    });
+    drop(runtime);
+    read_attach_record(&Workspace::Solo.state_dir(app_data)).expect("attach record written")
+}
+
+/// BF-09: the next run attaches to a daemon left by a crash, and can restart
+/// it with new settings and stop it.
+#[test]
+fn a_leftover_daemon_can_be_restarted_and_stopped() {
+    let _env = lock_fake_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = Workspace::Solo.state_dir(tmp.path());
+    let reach =
+        |record: &AttachRecord| std::net::TcpStream::connect_timeout(&record.listen, TEST_TIMEOUT);
+
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    };
+    let leftover = leave_a_daemon_behind(tmp.path());
+    runtime().block_on(async {
+        let supervisor = Supervisor::start(
+            Workspace::Solo,
+            tmp.path().to_path_buf(),
+            config(),
+            fast_options(),
+        );
+        let mut rx = supervisor.subscribe();
+        let (_, generation, pid, attached) = wait_ready(&mut rx).await;
+        assert!(attached && pid == leftover.pid);
+        assert!(supervisor.can_stop());
+        assert_eq!(
+            supervisor.restart_with(config()).await,
+            RestartOutcome::Restarting
+        );
+        let state = wait_state(
+            &mut rx,
+            |state| matches!(state, DaemonState::Ready { generation: next, .. } if *next > generation),
+        )
+        .await;
+        assert!(matches!(state, DaemonState::Ready { attached: false, pid, .. } if pid != leftover.pid));
+        supervisor.stop().await;
+    });
+    assert!(reach(&leftover).is_err(), "the leftover daemon is gone");
+    assert!(read_attach_record(&state_dir).is_none());
+
+    let leftover = leave_a_daemon_behind(tmp.path());
+    runtime().block_on(async {
+        let supervisor = Supervisor::start(
+            Workspace::Solo,
+            tmp.path().to_path_buf(),
+            config(),
+            fast_options(),
+        );
+        let (_, _, _, attached) = wait_ready(&mut supervisor.subscribe()).await;
+        assert!(attached);
+        supervisor.stop().await;
+    });
+    assert!(reach(&leftover).is_err(), "Quit stops the leftover daemon");
+    assert!(read_attach_record(&state_dir).is_none());
 }
 
 /// Acceptance P18 (AD-7): a corrupted record pointing outside loopback is

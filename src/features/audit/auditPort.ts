@@ -45,6 +45,7 @@ export interface ExportInput {
 export type ExportOutcome =
   | { outcome: "saved"; path: string; tampered: boolean }
   | { outcome: "invalid_dates" }
+  | { outcome: "cancelled" }
   | { outcome: "disabled" }
   | { outcome: "not_ready" }
   | { outcome: "timed_out" }
@@ -53,5 +54,6 @@ export type ExportOutcome =
 
 export interface AuditPort {
   status(): Promise<AuditOutcome>;
-  export(input: ExportInput): Promise<ExportOutcome>;
+  /** `chooseFolder` opens a native folder picker; otherwise Downloads is used. */
+  export(input: ExportInput, chooseFolder: boolean): Promise<ExportOutcome>;
 }

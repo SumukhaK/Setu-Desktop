@@ -27,7 +27,7 @@ describe("audit text", () => {
   });
 
   it.each<[Exclude<AuditOutcome, { outcome: "status" }>, string]>([
-    [{ outcome: "disabled" }, "Audit is off for this workspace."],
+    [{ outcome: "disabled" }, "Audit is off for this workspace. You can turn it on in Settings."],
     [{ outcome: "not_ready" }, "The Setu service isn't ready. Try again when it is."],
     [{ outcome: "timed_out" }, "Verification took too long. Try again."],
     [{ outcome: "failed", code: -32603 }, "Couldn't verify the audit log. Try again."],
@@ -52,7 +52,7 @@ describe("audit text", () => {
     [{ outcome: "not_ready" }, "The Setu service isn't ready. Try again when it is."],
     [{ outcome: "timed_out" }, "The report took too long. Try again."],
     [{ outcome: "failed", code: null }, "Couldn't create the report. Try again."],
-    [{ outcome: "save_failed" }, "Couldn't save the report to Downloads. Try again."],
+    [{ outcome: "save_failed" }, "Couldn't save the report there. Choose another folder."],
   ])("maps export text %j", (outcome, copy) => {
     expect(exportText(outcome)).toBe(copy);
   });

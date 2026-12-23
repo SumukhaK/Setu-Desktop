@@ -49,4 +49,20 @@ describe("SignOut", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(copy);
   });
+
+  it("closes the question when the sign-in goes away, and doesn't bring it back", () => {
+    const onSignOut = vi.fn(() => Promise.resolve<SignOutOutcome>({ outcome: "signed_out" }));
+    const at = (signedIn: boolean) => (
+      <SignOut signedIn={signedIn} liveDeviceIds={["dev-1"]} onSignOut={onSignOut} />
+    );
+    const { rerender } = render(at(true));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    rerender(at(false));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(at(true));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(onSignOut).not.toHaveBeenCalled();
+  });
 });

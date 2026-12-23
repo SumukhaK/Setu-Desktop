@@ -44,10 +44,10 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] BF-07 · Clearing the relay keeps the old one running · Done in [#76](https://github.com/SumukhaK/Setu-Desktop/pull/76)
 - [x] DT-18 · Corporate sign-out, Corporate Settings and recovery messages · Done in [#78](https://github.com/SumukhaK/Setu-Desktop/pull/78)
 - [x] BF-08 · Corporate can't be opened on a fresh install · Done in [#78](https://github.com/SumukhaK/Setu-Desktop/pull/78)
-- [ ] DT-19 · Saved devices on the Workspace page
-- [ ] DT-20 · Relays with a private certificate authority
-- [ ] DT-21 · Audit log: choose the folder, and audit in Solo
-- [ ] BF-09 · A service left over from a crash can't be restarted or stopped
+- [x] DT-19 · Saved devices on the Workspace page · Done in [#79](https://github.com/SumukhaK/Setu-Desktop/pull/79)
+- [x] DT-20 · Relays with a private certificate authority · Done in [#79](https://github.com/SumukhaK/Setu-Desktop/pull/79)
+- [x] DT-21 · Audit log: choose the folder, and audit in Solo · Done in [#79](https://github.com/SumukhaK/Setu-Desktop/pull/79)
+- [x] BF-09 · A service left over from a crash can't be restarted or stopped · Done in [#79](https://github.com/SumukhaK/Setu-Desktop/pull/79)
 
 ---
 
@@ -501,6 +501,7 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 
 ### BF-09 · A service left over from a crash can't be restarted or stopped
 - **Found:** 2026-12-23. If the app is killed, its daemon keeps running and the next start attaches to it. Settings then says "quit Setu and open it again", but quitting never stops an attached daemon, so the change is never applied.
+- **Fix:** only the app writes `desktop-daemon.json`, so an attached daemon is one of ours. Restart, sign-out and Quit now stop it, once the recorded pid proves to run the daemon program (file name check; on Windows through the same open handle). Anything else is still left alone and reported as `NotOwned`. Attaching after a crash is unchanged, so live sessions survive it.
 
 ## 6. Setu-mobile tickets (in order)
 

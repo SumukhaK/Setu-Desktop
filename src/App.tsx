@@ -385,7 +385,9 @@ export function App({
           onDismissEnded={(session) => {
             setDismissedEnded((current) => new Set(current).add(endedKey(session)));
           }}
-          reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
+          devicesPort={devicesPort}
+          presencePort={presencePort}
+          epoch={sessions.epoch}
           mode={mode}
           label={corporateStatus?.label ?? null}
           org={org}

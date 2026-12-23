@@ -31,6 +31,8 @@ export function SettingsPage({
   const [relay, setRelay] = useState("");
   const [relayPin, setRelayPin] = useState("");
   const [proxy, setProxy] = useState("");
+  const [relayCa, setRelayCa] = useState("");
+  const [audit, setAudit] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [fieldErrorState, setFieldErrorState] = useState<FieldError | null>(null);
@@ -41,6 +43,7 @@ export function SettingsPage({
   const relayRef = useRef<HTMLInputElement>(null);
   const pinRef = useRef<HTMLInputElement>(null);
   const proxyRef = useRef<HTMLInputElement>(null);
+  const caRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   const load = useCallback(async () => {
@@ -57,6 +60,8 @@ export function SettingsPage({
       setRelay(next.relay);
       setRelayPin(next.relay_pin);
       setProxy(next.proxy);
+      setRelayCa(next.relay_ca);
+      setAudit(next.audit);
     } catch {
       if (current === sequence.current) {
         setLoadError(true);
@@ -113,7 +118,7 @@ export function SettingsPage({
     try {
       const result =
         managed === null
-          ? await port.apply({ label, relay, relay_pin: relayPin, proxy })
+          ? await port.apply({ label, relay, relay_pin: relayPin, proxy, relay_ca: relayCa, audit })
           : await port.applyLabel(label);
       if (current !== sequence.current) {
         return;
@@ -124,6 +129,7 @@ export function SettingsPage({
           label: labelRef,
           relay: relayRef,
           relay_pin: pinRef,
+          relay_ca: caRef,
           proxy: proxyRef,
         }[result.field];
         target.current?.focus();
@@ -138,6 +144,18 @@ export function SettingsPage({
       if (current === sequence.current) {
         setApplying(false);
       }
+    }
+  }
+
+  async function browse() {
+    try {
+      const path = await port.pickRelayCa();
+      if (path !== null) {
+        setRelayCa(path);
+        clearFieldError();
+      }
+    } catch {
+      setApplyError("Couldn't open the file picker. Enter the path instead.");
     }
   }
 
@@ -262,6 +280,38 @@ export function SettingsPage({
                   separators. Normal TLS certificate validation still applies.
                 </p>
 
+                <label htmlFor="setting-relay-ca">Relay CA certificate</label>
+                <div className="field-row">
+                  <input
+                    ref={caRef}
+                    id="setting-relay-ca"
+                    name="relay_ca"
+                    type="text"
+                    value={relayCa}
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={fieldErrorState?.field === "relay_ca" ? true : undefined}
+                    aria-describedby={describedBy("relay_ca", "ca-hint")}
+                    onChange={(event) => {
+                      setRelayCa(event.target.value);
+                      clearFieldError();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => {
+                      void browse();
+                    }}
+                  >
+                    Browse…
+                  </button>
+                </div>
+                <p id="ca-hint" className="hint">
+                  PEM file, only for a wss relay whose certificate comes from a private certificate
+                  authority. Leave empty for a publicly trusted relay.
+                </p>
+
                 <label htmlFor="setting-proxy">Corporate HTTP proxy</label>
                 <input
                   ref={proxyRef}
@@ -281,6 +331,23 @@ export function SettingsPage({
                 <p id="proxy-hint" className="hint">
                   HTTP CONNECT proxy for ws and wss relays. Leave empty to use HTTPS_PROXY. User
                   names and passwords aren't supported.
+                </p>
+
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={audit}
+                    aria-describedby="audit-hint"
+                    onChange={(event) => {
+                      setAudit(event.target.checked);
+                      clearFieldError();
+                    }}
+                  />
+                  Keep an audit log on this computer
+                </label>
+                <p id="audit-hint" className="hint">
+                  Records when ADB uses a phone through Setu, in a local log that shows if it was
+                  changed later. Read and export it on the Audit log page.
                 </p>
               </>
             )}

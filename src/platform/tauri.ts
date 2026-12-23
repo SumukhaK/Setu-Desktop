@@ -54,8 +54,8 @@ export const tauriAuditPort: AuditPort = {
   status() {
     return invoke<AuditOutcome>("audit_status");
   },
-  export(input: ExportInput) {
-    return invoke<ExportOutcome>("audit_export", { input });
+  export(input: ExportInput, chooseFolder: boolean) {
+    return invoke<ExportOutcome>("audit_export", { input, chooseFolder });
   },
 };
 
@@ -71,6 +71,9 @@ export const tauriSettingsPort: SettingsPort = {
   },
   apply(input: SettingsInput) {
     return invoke<ApplyOutcome>("settings_apply", { input });
+  },
+  pickRelayCa() {
+    return invoke<string | null>("settings_pick_relay_ca");
   },
   applyLabel(label) {
     return invoke<ApplyOutcome>("settings_apply_label", { label });
