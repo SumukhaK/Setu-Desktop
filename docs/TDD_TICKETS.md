@@ -36,7 +36,10 @@ Updated by the post-merge ritual. Android (AT-*) status is tracked in Setu-mobil
 - [x] DT-17 · Packaging and daemon sidecar · Done in [#63](https://github.com/SumukhaK/Setu-Desktop/pull/63) (reviewer fix [#64](https://github.com/SumukhaK/Setu-Desktop/pull/64))
 - [x] BF-01 · Lost banner stays after ADB reattaches ([#55](https://github.com/SumukhaK/Setu-Desktop/issues/55)) · Done in [#66](https://github.com/SumukhaK/Setu-Desktop/pull/66)
 - [x] BF-02 · Windows GNU dev build setup and check ([#53](https://github.com/SumukhaK/Setu-Desktop/issues/53)) · Done in [#68](https://github.com/SumukhaK/Setu-Desktop/pull/68) (reviewer fix [#69](https://github.com/SumukhaK/Setu-Desktop/pull/69))
-- [ ] UK-07 · Flaky corporate tests and DT-15/DT-16 nits · Prompt issued 2026-12-14 (`docs/prompts/CURRENT_TASK.md`)
+- [x] UK-07 · Flaky corporate tests and DT-15/DT-16 nits · Done in [#71](https://github.com/SumukhaK/Setu-Desktop/pull/71)
+- [ ] BF-03 · Installed Windows app opens console windows for the daemon and adb · Ticket in §5b
+- [ ] BF-04 · Connect ADB needs adb on PATH and a running ADB server · Ticket in §5b
+- [ ] BF-05 · First run without a relay is a dead end · Ticket in §5b
 
 ---
 
@@ -383,6 +386,7 @@ Two spec facts were corrected from that run: `JOURNEYS.md` J5, and the DT-08 pro
 - **Test fix:** `tests/corporate_commands.rs` `free_port()` released its `:0` port before `sign_in` bound it, so a parallel test could take it (failed gates-windows once). It now hands out distinct ports below every OS ephemeral range.
 
 ### UK-07 · Flaky corporate tests and DT-15/DT-16 nits
+- **Done:** [#71](https://github.com/SumukhaK/Setu-Desktop/pull/71). Flake A: `watch::Sender::send` drops the value when nobody has subscribed, so the supervisor lost `Ready` and the `RpcClient` inside it; every state is now published with `send_replace`. Flake B: `sign_in` takes a pre-bound test listener and `free_port()` is gone. Four nits fixed; the Solo corporate copy and the startup-only label stay as won't-fix.
 - **Prompt issued 2026-12-14.** Root-cause first with a 40-run parallel stress loop (0 failures required after the fix). Leads for flake A: `watch` coalescing can hide a short-lived `Ready`, or something ends the attached connection right after `auth`. Flake B is removed by handing `sign_in` a pre-bound test listener (then `free_port()` goes). Nits: fix four; leave the Solo corporate copy and the startup-only label as won't-fix.
 - **Found in the DT-15 review (2026-12-12), present on `develop` before DT-15:** `tests/corporate_commands.rs` `stopping_after_an_attached_switch_leaves_the_daemon_reachable` fails about 1 in 15 local runs and only when run in parallel. Instrumented: the FakeDaemon receives the attach `auth`, then the attached connection ends at once, the supervisor restarts (attach then sees a closed one-connection FakeDaemon) and the watch never shows `Ready { attached: true }`. Root-cause the early connection end (FakeDaemon or supervisor) before changing the test. Also seen once on gates-windows: a sign-in test returned something other than `invalid_token`, likely the `free_port()` release-then-bind race (a UK-06 attempt to fix it with a fixed port range did not lower the rate and stays in place).
 - **DT-15 nits:** `DevicesPage` computes the corporate condition twice; the `presenceStore` "four fields" test cannot fail; `device_presence_with_timeout` is public only for tests.
@@ -433,6 +437,24 @@ Filed from open issues on 2026-12-12 and triaged against `develop` @ `aed194e`. 
 - **Files:** `README.md`, `scripts/dev/{preflight.mjs,dev.mjs,preflight.test.mjs}`, `package.json`.
 - **Tests first:** `node:test` cases for the preflight (MSVC/Linux/macOS hosts → ok with no gcc probe; GNU with no gcc, with gcc but a bare `libmingwex.a`, or with a missing path → the remediation text; GNU with both → ok) and for the `SETU_MINGW_BIN` PATH prepend. Manual: a fresh GNU shell without MinGW prints the remediation instead of the linker dump; with WinLibs, the app starts.
 - **Out of scope:** a Windows GNU CI job; switching CI off MSVC.
+
+### BF-03 · Installed Windows app opens console windows
+- **Found:** 2026-12-23 audit of `develop` @ `f7370b0`, by reading the code; confirm on Windows.
+- **Root cause:** the release binary is a GUI program (`windows_subsystem = "windows"`), so it has no console. `setu-daemon.exe` and `adb.exe` are console programs, and `supervisor.rs::spawn_once` and `adb/connect.rs::adb_connect` start them with no creation flags. Windows then gives each one its own visible console. The daemon's stays open for its whole life, and closing it kills the daemon and every session. `tauri dev` hides this because the children share the terminal.
+- **Fix:** one helper sets `CREATE_NO_WINDOW` on both spawns on Windows. Not `DETACHED_PROCESS`: the daemon runs `adb` itself for `session.pair_adb`, and a child of a process with no console at all would get a new visible one.
+- **Tests first:** on Windows, a child started through the supervisor and one started through `adb_connect` report no console window (`gates-windows` runs them).
+
+### BF-04 · Connect ADB needs adb on PATH and a running ADB server
+- **Found:** same audit. Two dead ends on a computer where Android Studio is installed but nothing has run `adb` yet:
+  - `resolve_adb_path` tries only `SETU_ADB_PATH` and `PATH`. Android Studio does not put `platform-tools` on `PATH`, so **Connect ADB** answers "weren't found".
+  - With no ADB server running, the session card says "ADB server isn't running" and hides **Connect ADB**, although `adb connect` starts the server itself.
+- **Fix:** resolve `SETU_ADB_PATH`, then `adb` on `PATH`, then `platform-tools` under `ANDROID_HOME`, `ANDROID_SDK_ROOT` and the default SDK folder of each OS. Pass a path found outside `PATH` to the daemon as `--adb`, so Diagnostics and `session.pair_adb` use the same one. Show **Connect ADB** when the server is down. The watcher still never starts a server by itself.
+- **Tests first:** the resolution order; the daemon config carries the resolved path; `server_down` shows **Connect ADB** and calls connect once.
+
+### BF-05 · First run without a relay is a dead end
+- **Found:** same audit. An installer built without `SETU_RELAY_URL` opens on "No relay configured" with no way forward on the page, and **Pair new device** can only fail. After the user finds Settings and saves a relay, nothing starts until they quit from the tray and open Setu again.
+- **Fix:** the Workspace page links to Settings while the status is `not_configured` and disables **Pair new device**. Saving a first relay restarts the app the way a workspace switch does (no supervisor exists, so no session can be lost).
+- **Tests first:** the link and the disabled button; the apply outcome for no supervisor with and without an effective relay.
 
 ## 6. Setu-mobile tickets (in order)
 
