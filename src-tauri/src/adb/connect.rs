@@ -10,6 +10,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::process::Command;
 
+use crate::process::hide_console;
+
 const DEFAULT_PORT: u16 = 5037;
 const DETAIL_LIMIT: usize = 200;
 
@@ -64,15 +66,16 @@ pub async fn adb_connect(adb: &Path, addr: &str, timeout: Duration) -> AdbConnec
         return AdbConnectOutcome::NotLoopback;
     }
 
-    let child = Command::new(adb)
+    let mut command = Command::new(adb);
+    command
         .arg("connect")
         .arg(addr)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn();
-    let child = match child {
+        .kill_on_drop(true);
+    hide_console(command.as_std_mut());
+    let child = match command.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return AdbConnectOutcome::Missing;
