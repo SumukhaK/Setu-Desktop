@@ -13,6 +13,8 @@ pub struct CorporateProfile {
     pub org_slug: String,
     pub relay: String,
     pub relay_pin: String,
+    /// Optional PEM file for a relay with a private certificate authority.
+    pub relay_ca: Option<PathBuf>,
     pub policy_file: PathBuf,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
@@ -29,6 +31,8 @@ struct ProfileFile {
     org_slug: String,
     relay: String,
     relay_pin: String,
+    #[serde(default)]
+    relay_ca: Option<PathBuf>,
     policy_file: PathBuf,
     oidc: OidcFile,
     token_service_url: String,
@@ -88,12 +92,9 @@ impl CorporateProfile {
             .map_err(|_| ())?
             .ok_or(())?;
 
-        if !file.policy_file.is_absolute() {
-            return Err(());
-        }
-        let metadata = std::fs::metadata(&file.policy_file).map_err(|_| ())?;
-        if !metadata.is_file() || std::fs::File::open(&file.policy_file).is_err() {
-            return Err(());
+        readable_file(&file.policy_file)?;
+        if let Some(relay_ca) = &file.relay_ca {
+            readable_file(relay_ca)?;
         }
 
         let oidc = file.oidc;
@@ -124,6 +125,7 @@ impl CorporateProfile {
             org_slug: file.org_slug,
             relay,
             relay_pin,
+            relay_ca: file.relay_ca,
             policy_file: file.policy_file,
             authorization_endpoint: oidc.authorization_endpoint,
             token_endpoint: oidc.token_endpoint,
@@ -133,6 +135,18 @@ impl CorporateProfile {
             token_service_url: file.token_service_url,
         })
     }
+}
+
+/// An absolute path to a regular file this user can open.
+fn readable_file(path: &Path) -> Result<(), ()> {
+    if !path.is_absolute() {
+        return Err(());
+    }
+    let metadata = std::fs::metadata(path).map_err(|_| ())?;
+    if !metadata.is_file() || std::fs::File::open(path).is_err() {
+        return Err(());
+    }
+    Ok(())
 }
 
 /// An absolute `https` URL, or `http` only on loopback for the fixture.
@@ -309,6 +323,31 @@ mod tests {
             r#""scopes": ["open id"]"#,
         ));
         rejects(&valid.replace(r#""redirect_port": 45871"#, r#""redirect_port": 80"#));
+    }
+
+    #[test]
+    fn an_optional_relay_ca_must_be_a_readable_absolute_file() {
+        let dir = policy();
+        let with_ca = |path: &str| {
+            let path = path.replace('\\', "\\\\");
+            profile_json(dir.path()).replacen(
+                "\"policy_file\"",
+                &format!("\"relay_ca\": \"{path}\", \"policy_file\""),
+                1,
+            )
+        };
+        let ca = dir.path().join("relay-ca.pem");
+        rejects(&with_ca(&ca.to_string_lossy()));
+        std::fs::write(&ca, "pem").expect("ca file");
+        let parsed = CorporateProfile::parse(&with_ca(&ca.to_string_lossy())).expect("valid");
+        assert_eq!(parsed.relay_ca, Some(ca));
+        rejects(&with_ca("relay-ca.pem"));
+        assert_eq!(
+            CorporateProfile::parse(&profile_json(dir.path()))
+                .expect("valid without a CA")
+                .relay_ca,
+            None
+        );
     }
 
     #[test]

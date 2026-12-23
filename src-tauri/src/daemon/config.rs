@@ -105,8 +105,12 @@ pub struct DaemonConfig {
     pub label: Option<String>,
     pub adb_path: Option<PathBuf>,
     pub relay_pin: Option<String>,
+    /// PEM file with an extra CA to trust for a `wss` relay.
+    pub relay_ca: Option<PathBuf>,
     pub proxy: Option<String>,
     pub corporate: Option<CorporateFlags>,
+    /// Solo only: v1.1.0 keeps an audit log by itself in corporate mode.
+    pub audit: bool,
 }
 
 impl DaemonConfig {
@@ -139,6 +143,12 @@ impl DaemonConfig {
                 OsStr::new(relay_pin).to_owned(),
             ]);
         }
+        if let Some(relay_ca) = &self.relay_ca {
+            args.extend([
+                OsStr::new("--relay-ca").to_owned(),
+                relay_ca.as_os_str().to_owned(),
+            ]);
+        }
         if let Some(proxy) = &self.proxy {
             args.extend([
                 OsStr::new("--proxy").to_owned(),
@@ -153,6 +163,11 @@ impl DaemonConfig {
                 corporate.identity_file.as_os_str().to_owned(),
                 OsStr::new("--policy").to_owned(),
                 corporate.policy_file.as_os_str().to_owned(),
+            ]);
+        } else if self.audit {
+            args.extend([
+                OsStr::new("--audit").to_owned(),
+                OsStr::new("on").to_owned(),
             ]);
         }
         args
@@ -170,8 +185,10 @@ mod tests {
             label: None,
             adb_path: None,
             relay_pin: None,
+            relay_ca: None,
             proxy: None,
             corporate: None,
+            audit: false,
         }
     }
 
@@ -202,6 +219,8 @@ mod tests {
         with_options.label = Some("Dev Laptop".into());
         with_options.adb_path = Some(PathBuf::from("C:/platform-tools/adb.exe"));
         with_options.relay_pin = Some("ab12cd34".into());
+        with_options.relay_ca = Some(PathBuf::from("C:/certs/relay-ca.pem"));
+        with_options.audit = true;
         with_options.proxy = Some("http://user:pass@proxy.internal:8080".into());
         assert_eq!(
             with_options.to_args(tmp.path()),
@@ -214,8 +233,12 @@ mod tests {
                     "C:/platform-tools/adb.exe",
                     "--relay-pin",
                     "ab12cd34",
+                    "--relay-ca",
+                    "C:/certs/relay-ca.pem",
                     "--proxy",
                     "http://user:pass@proxy.internal:8080",
+                    "--audit",
+                    "on",
                 ]
             )
         );
@@ -225,6 +248,8 @@ mod tests {
     fn corporate_args_add_mode_identity_file_and_policy() {
         let tmp = tempfile::tempdir().unwrap();
         let mut corporate = config();
+        // Corporate keeps the daemon's own audit default.
+        corporate.audit = true;
         corporate.corporate = Some(CorporateFlags {
             identity_file: PathBuf::from("C:/id/identity.jwt"),
             policy_file: PathBuf::from("C:/id/policy.json"),

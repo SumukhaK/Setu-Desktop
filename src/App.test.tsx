@@ -416,6 +416,39 @@ describe("App saved devices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
     expect(await screen.findByRole("heading", { name: "Saved devices" })).toBeInTheDocument();
   });
+
+  const daemonIn = (status: DaemonStatus): DaemonPort => ({
+    current: () => Promise.resolve(status),
+    subscribe: () => Promise.resolve(() => undefined),
+  });
+
+  it("shows the saved devices on the Workspace page once the service is ready", async () => {
+    render(
+      <App
+        port={daemonIn({ state: "ready", version: "1.1.0", attached: false, generation: 1 })}
+        hubPort={hubPort}
+        devicesPort={fakeDevicesPort()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Saved devices" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeInTheDocument();
+  });
+
+  it("does not ask for the saved devices while the service is starting", async () => {
+    const list = vi.fn(() => fakeDevicesPort().list());
+    render(
+      <App
+        port={daemonIn({ state: "starting" })}
+        hubPort={hubPort}
+        devicesPort={{ ...fakeDevicesPort(), list }}
+      />,
+    );
+
+    expect(await screen.findByText("Starting the Setu service…")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Saved devices" })).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+  });
 });
 
 describe("App end states and Reconnect (UK-03)", () => {
@@ -865,11 +898,18 @@ describe("App settings (DT-12)", () => {
       relay: "",
       relay_pin: "",
       proxy: "",
+      relay_ca: "",
+      audit: false,
       default_label: "machine",
       default_relay: "wss://fallback.example.test",
     };
     const get = vi.fn(() => Promise.resolve(view));
-    const settingsPort: SettingsPort = { get, apply: vi.fn(), applyLabel: vi.fn() };
+    const settingsPort: SettingsPort = {
+      get,
+      apply: vi.fn(),
+      pickRelayCa: vi.fn(),
+      applyLabel: vi.fn(),
+    };
     const { rerender } = render(<App port={daemonPort} hubPort={hubPort} />);
     expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
 
@@ -914,6 +954,7 @@ describe("App first run without a relay (BF-05)", () => {
         settingsPort={{
           get: vi.fn(() => new Promise<SettingsView>(() => undefined)),
           apply: vi.fn(),
+          pickRelayCa: vi.fn(),
           applyLabel: vi.fn(),
         }}
       />,
@@ -937,7 +978,7 @@ describe("App first run without a relay (BF-05)", () => {
         port={port}
         hubPort={hubPort}
         pairPort={pairPort}
-        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), pickRelayCa: vi.fn(), applyLabel: vi.fn() }}
       />,
     );
 
@@ -974,7 +1015,7 @@ describe("App audit log (DT-13)", () => {
         devicesPort={fakeDevicesPort()}
         auditPort={auditPort}
         diagnosticsPort={{ run: vi.fn() }}
-        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), pickRelayCa: vi.fn(), applyLabel: vi.fn() }}
       />,
     );
     const rail = screen
@@ -1112,7 +1153,7 @@ describe("App corporate workspace (DT-14)", () => {
         initialCorporate={signedOut}
         devicesPort={fakeDevicesPort()}
         presencePort={presence.port}
-        settingsPort={{ get: vi.fn(), apply: vi.fn(), applyLabel: vi.fn() }}
+        settingsPort={{ get: vi.fn(), apply: vi.fn(), pickRelayCa: vi.fn(), applyLabel: vi.fn() }}
         diagnosticsPort={{ run: vi.fn() }}
         auditPort={{ status: vi.fn(), export: vi.fn() }}
         pairPort={pairPort}
@@ -1122,9 +1163,7 @@ describe("App corporate workspace (DT-14)", () => {
       screen.getByRole("heading", { name: "Sign in with your organization" }),
     ).toBeInTheDocument();
     expect(screen.getByText("This computer · Northstar QA · Corporate policy")).toBeInTheDocument();
-    expect(
-      screen.getByText("Device access is managed by your organization. Open Devices to connect."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Device access is managed by your organization.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pair new device" })).toBeNull();
@@ -1140,6 +1179,31 @@ describe("App corporate workspace (DT-14)", () => {
       await screen.findByText("Your organization hasn't granted you any devices."),
     ).toBeInTheDocument();
     expect(presence.presence).toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "shows", status: signedIn, shown: true },
+    { name: "hides, when signed out,", status: signedOut, shown: false },
+  ])("$name the organization devices on the Workspace page", async ({ status, shown }) => {
+    const { port } = fakeCorporate(status);
+    render(
+      <App
+        port={{
+          current: () =>
+            Promise.resolve({ state: "ready", version: "1.1.0", attached: false, generation: 1 }),
+          subscribe: () => Promise.resolve(() => undefined),
+        }}
+        hubPort={hubPort}
+        corporate={port}
+        initialCorporate={status}
+        devicesPort={fakeDevicesPort()}
+        presencePort={fakePresencePort().port}
+      />,
+    );
+
+    expect(await screen.findByText(/Setu service ready/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Organization devices" }) !== null).toBe(shown);
+    expect(screen.queryByRole("heading", { name: "Saved devices" })).toBeNull();
   });
 
   it("keeps Devices hidden in corporate without a presence port", () => {
@@ -1352,10 +1416,13 @@ describe("App corporate workspace (DT-14)", () => {
               relay: "wss://solo.example.test",
               relay_pin: "",
               proxy: "",
+              relay_ca: "",
+              audit: false,
               default_label: "machine",
               default_relay: null,
             }),
           apply,
+          pickRelayCa: vi.fn(),
           applyLabel,
         }}
       />,

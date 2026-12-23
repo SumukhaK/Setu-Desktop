@@ -64,8 +64,10 @@ async fn the_daemon_and_adb_have_no_console_window() {
             label: None,
             adb_path: None,
             relay_pin: None,
+            relay_ca: None,
             proxy: None,
             corporate: None,
+            audit: false,
         },
         SupervisorOptions::default(),
     );

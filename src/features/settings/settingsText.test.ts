@@ -30,7 +30,7 @@ describe("settings outcome text", () => {
     [{ outcome: "saved_for_next_start" }, "Settings saved. They apply the next time Setu starts."],
     [
       { outcome: "saved_not_owned" },
-      "Settings saved. Setu is using a service it didn't start, so quit Setu and open it again to apply them.",
+      "Settings saved. Setu is using a service it can't restart, so restart this computer to apply them.",
     ],
     [{ outcome: "save_failed" }, "Couldn't save settings. Try again."],
   ];

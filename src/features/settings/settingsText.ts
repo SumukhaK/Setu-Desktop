@@ -19,6 +19,15 @@ export function fieldError(field: SettingsField, problem: Problem): string {
   if (field === "relay_pin" && problem === "needs_wss") {
     return "A certificate pin needs a wss:// relay.";
   }
+  if (field === "relay_ca" && problem === "unreadable") {
+    return "Couldn't read that file. Enter the full path of a certificate file on this computer.";
+  }
+  if (field === "relay_ca" && problem === "format") {
+    return "That file has no PEM certificate. Ask your administrator for the CA in PEM format.";
+  }
+  if (field === "relay_ca" && problem === "needs_wss") {
+    return "A CA certificate needs a wss:// relay.";
+  }
   if (field === "proxy" && problem === "format") {
     return "Enter an HTTP proxy URL like http://proxy.example.test:8080.";
   }
@@ -37,7 +46,7 @@ export function outcomeText(outcome: ApplyOutcome): string {
     case "saved_for_next_start":
       return "Settings saved. They apply the next time Setu starts.";
     case "saved_not_owned":
-      return "Settings saved. Setu is using a service it didn't start, so quit Setu and open it again to apply them.";
+      return "Settings saved. Setu is using a service it can't restart, so restart this computer to apply them.";
     case "save_failed":
       return "Couldn't save settings. Try again.";
     case "invalid":

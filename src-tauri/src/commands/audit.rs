@@ -85,12 +85,19 @@ pub struct ExportInput {
 #[derive(Clone, Serialize, PartialEq, Debug)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ExportOutcome {
-    Saved { path: String, tampered: bool },
+    Saved {
+        path: String,
+        tampered: bool,
+    },
     InvalidDates,
+    /// The folder picker was closed without a choice.
+    Cancelled,
     Disabled,
     NotReady,
     TimedOut,
-    Failed { code: Option<i64> },
+    Failed {
+        code: Option<i64>,
+    },
     SaveFailed,
 }
 
@@ -320,6 +327,24 @@ fn write_file<W: Write>(path: &Path, mut writer: W, bytes: &[u8]) -> std::io::Re
     Ok(())
 }
 
+/// The report window, or `Err(())` for a malformed or reversed one.
+fn date_range(input: &ExportInput) -> Result<(Option<String>, Option<String>), ()> {
+    let since = parse_date(&input.since)?;
+    let until = parse_date(&input.until)?;
+    if let (Some(since), Some(until)) = (&since, &until) {
+        if since > until {
+            return Err(());
+        }
+    }
+    Ok((since, until))
+}
+
+/// Checked before a folder picker opens, so a typo in a date doesn't cost the
+/// user a trip through it.
+pub fn valid_dates(input: &ExportInput) -> bool {
+    date_range(input).is_ok()
+}
+
 /// AD-15: `create_new`, `-1`..`-9` on a clash, then give up.
 fn write_export(
     dir: &Path,
@@ -366,17 +391,9 @@ pub async fn export_report(
     input: &ExportInput,
     now_unix: u64,
 ) -> ExportOutcome {
-    let Ok(since) = parse_date(&input.since) else {
+    let Ok((since, until)) = date_range(input) else {
         return ExportOutcome::InvalidDates;
     };
-    let Ok(until) = parse_date(&input.until) else {
-        return ExportOutcome::InvalidDates;
-    };
-    if let (Some(since), Some(until)) = (&since, &until) {
-        if since > until {
-            return ExportOutcome::InvalidDates;
-        }
-    }
     let Some(client) = client else {
         return ExportOutcome::NotReady;
     };

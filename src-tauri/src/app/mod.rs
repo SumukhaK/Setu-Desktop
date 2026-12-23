@@ -17,13 +17,15 @@ mod shell {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use tauri::{Emitter, Manager, WindowEvent};
+    use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
     use tokio::sync::watch;
 
     use crate::adb::{self, AdbConnectOutcome, AdbSnapshot, AdbWatcher};
     use crate::app::status::{resolve_daemon_path, resolve_relay, status_of, AppStatus};
     use crate::app::tray::{setup_tray, show_main};
     use crate::commands::audit::{
-        audit_status as run_audit_status, export_report, AuditOutcome, ExportInput, ExportOutcome,
+        audit_status as run_audit_status, export_report, valid_dates, AuditOutcome, ExportInput,
+        ExportOutcome,
     };
     use crate::commands::corporate::{
         self, ensure_settings_allowed, CorporateStatus, IdentityState, Problem, RotationHandle,
@@ -94,14 +96,6 @@ mod shell {
     fn publish_corporate(app: &tauri::AppHandle, state: &AppState) {
         let next = current_corporate_status(state);
         let _ = app.emit("corporate-status", &next);
-    }
-
-    fn current_attached(supervisor: &Supervisor) -> bool {
-        let states = supervisor.subscribe();
-        let state = states.borrow();
-        let attached = matches!(&*state, DaemonState::Ready { attached: true, .. });
-        drop(state);
-        attached
     }
 
     fn cancel_rotation(state: &AppState) {
@@ -256,6 +250,43 @@ mod shell {
             restart_soon(&app);
         }
         Ok(outcome)
+    }
+
+    /// Show a native picker over the main window. Only the chosen path crosses
+    /// back; the page has no dialog or file permission of its own.
+    async fn pick(
+        app: &tauri::AppHandle,
+        open: impl FnOnce(FileDialogBuilder<tauri::Wry>, Box<dyn FnOnce(Option<FilePath>) + Send>),
+    ) -> Option<PathBuf> {
+        let mut dialog = app.dialog().file();
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        open(
+            dialog,
+            Box::new(move |path| {
+                let _ = sender.send(path);
+            }),
+        );
+        receiver.await.ok().flatten()?.into_path().ok()
+    }
+
+    #[tauri::command]
+    async fn settings_pick_relay_ca(
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<Option<String>, String> {
+        ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
+        let path = pick(&app, |dialog, done| {
+            dialog
+                .set_title("Choose the relay's CA certificate")
+                .add_filter("Certificates (PEM)", &["pem", "crt", "cer"])
+                .add_filter("All files", &["*"])
+                .pick_file(done);
+        })
+        .await;
+        Ok(path.map(|path| path.display().to_string()))
     }
 
     /// Corporate: the computer name is the only setting the user owns.
@@ -416,7 +447,11 @@ mod shell {
         app: tauri::AppHandle,
         state: tauri::State<'_, AppState>,
     ) -> Result<SwitchOutcome, String> {
-        let attached = state.supervisor.as_ref().is_some_and(current_attached);
+        // A daemon that isn't ours to stop outlives the switch.
+        let attached = state
+            .supervisor
+            .as_ref()
+            .is_some_and(|supervisor| !supervisor.can_stop());
         let outcome = corporate::workspace_switch(
             ready_client(&state),
             &state.pending,
@@ -554,10 +589,32 @@ mod shell {
     async fn audit_export(
         app: tauri::AppHandle,
         input: ExportInput,
+        choose_folder: bool,
         state: tauri::State<'_, AppState>,
     ) -> Result<ExportOutcome, String> {
-        let Ok(dir) = app.path().download_dir() else {
-            return Ok(ExportOutcome::SaveFailed);
+        let downloads = app.path().download_dir().ok();
+        let dir = if choose_folder {
+            if !valid_dates(&input) {
+                return Ok(ExportOutcome::InvalidDates);
+            }
+            match pick(&app, |dialog, done| {
+                let dialog = dialog.set_title("Save the audit report in");
+                match &downloads {
+                    Some(downloads) => dialog.set_directory(downloads),
+                    None => dialog,
+                }
+                .pick_folder(done);
+            })
+            .await
+            {
+                Some(dir) => dir,
+                None => return Ok(ExportOutcome::Cancelled),
+            }
+        } else {
+            match downloads {
+                Some(dir) => dir,
+                None => return Ok(ExportOutcome::SaveFailed),
+            }
         };
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -603,6 +660,7 @@ mod shell {
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 show_main(app);
             }))
+            .plugin(tauri_plugin_dialog::init())
             .on_window_event(|window, event| {
                 if window.label() == "main" {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -616,6 +674,7 @@ mod shell {
                 settings_get,
                 settings_apply,
                 settings_apply_label,
+                settings_pick_relay_ca,
                 corporate_status,
                 corporate_sign_in,
                 corporate_sign_out,
