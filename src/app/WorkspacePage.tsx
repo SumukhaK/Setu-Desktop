@@ -7,7 +7,13 @@ import type {
   CorporateProblem,
   CorporateSignedIn,
   SignInOutcome,
+  SignOutOutcome,
 } from "../features/corporate/corporatePort";
+import { SignOut } from "../features/corporate/SignOut";
+import { CorporateDirectory } from "../features/devices/CorporateDirectory";
+import { DeviceList } from "../features/devices/DeviceList";
+import type { DevicesPort } from "../features/devices/devicesPort";
+import type { PresencePort } from "../features/devices/presencePort";
 import { PairDialog } from "../features/pair/PairDialog";
 import type { PairAdbPort } from "../features/pair-adb/pairAdbPort";
 import type { ConnectOutcome, PairPort } from "../features/pair/pairPort";
@@ -41,7 +47,9 @@ export function WorkspacePage({
   onPairDraftChange,
   ended,
   onDismissEnded,
-  reconnect,
+  devicesPort,
+  presencePort,
+  epoch = 0,
   onMoveToTray,
   onOpenSettings,
   mode = "solo",
@@ -55,6 +63,8 @@ export function WorkspacePage({
   signInBusy = false,
   tokenRejected = false,
   onSignIn,
+  onSignOut,
+  onOpenDiagnostics,
   label = null,
 }: {
   port: DaemonPort;
@@ -73,7 +83,9 @@ export function WorkspacePage({
   onPairDraftChange: (value: string) => void;
   ended: readonly EndedSession[];
   onDismissEnded: (session: EndedSession) => void;
-  reconnect?: (deviceId: string) => Promise<ConnectOutcome>;
+  devicesPort?: DevicesPort;
+  presencePort?: PresencePort;
+  epoch?: number;
   onMoveToTray?: () => void;
   onOpenSettings?: () => void;
   mode?: "solo" | "corporate";
@@ -87,10 +99,17 @@ export function WorkspacePage({
   signInBusy?: boolean;
   tokenRejected?: boolean;
   onSignIn?: () => void;
+  onSignOut?: () => Promise<SignOutOutcome>;
+  onOpenDiagnostics?: () => void;
   label?: string | null;
 }) {
   const daemon = useDaemonStatus(port);
   const noRelay = daemon?.state === "not_configured";
+  // The saved list and the directory both come from the running service, so they
+  // wait for it instead of flashing a "service isn't ready" alert at startup.
+  const generation = daemon?.state === "ready" ? daemon.generation : null;
+  const liveDeviceIds = sessions.map((session) => session.deviceId);
+  const reconnect = devicesPort?.connect.bind(devicesPort);
   const count = sessions.length;
   const corporate = mode === "corporate";
   const line =
@@ -126,6 +145,13 @@ export function WorkspacePage({
           </button>
         )}
       </header>
+      {corporate && onSignOut !== undefined && (
+        <SignOut
+          signedIn={signedIn !== null || needsSignIn}
+          liveDeviceIds={liveDeviceIds}
+          onSignOut={onSignOut}
+        />
+      )}
       {problem === "profile" && (
         <p role="alert" className="notice">
           Corporate configuration is missing or invalid. Ask your IT administrator.
@@ -197,15 +223,28 @@ export function WorkspacePage({
           clock={clock}
           adbPort={adbPort}
           pairAdbPort={pairAdbPort}
+          onOpenDiagnostics={onOpenDiagnostics}
+          mode={mode}
           sessionPort={sessionPort}
           clipboard={clipboard}
         />
       ))}
-      {corporate && (
-        <p className="muted">
-          Device access is managed by your organization. Open Devices to connect.
-        </p>
-      )}
+      {corporate && <p className="muted">Device access is managed by your organization.</p>}
+      {corporate &&
+        generation !== null &&
+        signedIn !== null &&
+        !needsSignIn &&
+        devicesPort !== undefined &&
+        presencePort !== undefined && (
+          <CorporateDirectory
+            presencePort={presencePort}
+            devicesPort={devicesPort}
+            clock={clock}
+            epoch={epoch}
+            liveDeviceIds={liveDeviceIds}
+            onSignIn={onSignIn}
+          />
+        )}
       {pairPort !== undefined && !corporate && (
         <>
           <button type="button" className="button primary" disabled={noRelay} onClick={onPair}>
@@ -221,6 +260,9 @@ export function WorkspacePage({
             />
           )}
         </>
+      )}
+      {!corporate && generation !== null && devicesPort !== undefined && (
+        <DeviceList key={generation} port={devicesPort} liveDeviceIds={liveDeviceIds} />
       )}
     </>
   );

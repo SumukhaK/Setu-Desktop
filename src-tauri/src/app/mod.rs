@@ -17,17 +17,20 @@ mod shell {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use tauri::{Emitter, Manager, WindowEvent};
+    use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
     use tokio::sync::watch;
 
     use crate::adb::{self, AdbConnectOutcome, AdbSnapshot, AdbWatcher};
     use crate::app::status::{resolve_daemon_path, resolve_relay, status_of, AppStatus};
     use crate::app::tray::{setup_tray, show_main};
     use crate::commands::audit::{
-        audit_status as run_audit_status, export_report, AuditOutcome, ExportInput, ExportOutcome,
+        audit_status as run_audit_status, export_report, valid_dates, AuditOutcome, ExportInput,
+        ExportOutcome,
     };
     use crate::commands::corporate::{
         self, ensure_settings_allowed, CorporateStatus, IdentityState, Problem, RotationHandle,
-        RotationUpdate, SignInFlight, SignInOutcome, SignInRequest, SwitchOutcome, SystemBrowser,
+        RotationUpdate, SignInFlight, SignInOutcome, SignInRequest, SignOutOutcome, SignOutRequest,
+        SwitchOutcome, SystemBrowser,
     };
     use crate::commands::devices::{
         forget_device, list_devices, set_nickname, ForgetOutcome, ListOutcome, NicknameOutcome,
@@ -35,13 +38,14 @@ mod shell {
     use crate::commands::quit::{end_all_sessions, QuitLatch};
     use crate::commands::session::{connect_with_device, stop_session, StopOutcome};
     use crate::commands::settings::{
-        apply_settings, build_config, settings_view, ApplyOutcome, SettingsInput, SettingsView,
+        apply_label, apply_settings, build_config, settings_view, ApplyOutcome, SettingsInput,
+        SettingsView,
     };
     use crate::commands::{
         cancel_pending, connect_with_code, device_presence, pair_adb, run_doctor, ConnectOutcome,
         DoctorOutcome, PairAdbOutcome, PendingConnect, PresenceOutcome,
     };
-    use crate::daemon::{DaemonState, Supervisor, SupervisorOptions, Workspace};
+    use crate::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
     use crate::events::{start as start_event_hub, EventHub};
     use crate::identity::profile::CorporateProfile;
     use crate::store::nicknames::NicknameStore;
@@ -94,14 +98,6 @@ mod shell {
         let _ = app.emit("corporate-status", &next);
     }
 
-    fn current_attached(supervisor: &Supervisor) -> bool {
-        let states = supervisor.subscribe();
-        let state = states.borrow();
-        let attached = matches!(&*state, DaemonState::Ready { attached: true, .. });
-        drop(state);
-        attached
-    }
-
     fn cancel_rotation(state: &AppState) {
         let mut rotation = state
             .rotation
@@ -127,14 +123,16 @@ mod shell {
         ) else {
             return;
         };
-        let Some(client) = ready_client(state) else {
-            return;
-        };
         let identity_file = state.corporate_identity.clone();
         let handle = app.clone();
+        let clients = app.clone();
         let rotation = corporate::start_rotation(
             profile,
-            client,
+            move || {
+                clients
+                    .try_state::<AppState>()
+                    .and_then(|managed| ready_client(&managed))
+            },
             identity_file,
             public_key,
             expires_at,
@@ -191,6 +189,22 @@ mod shell {
             })
     }
 
+    /// The corporate daemon configuration with the given computer name.
+    fn corporate_daemon_config(
+        state: &AppState,
+        profile: &CorporateProfile,
+        label: Option<String>,
+    ) -> DaemonConfig {
+        corporate::corporate_config(
+            state.daemon_path.clone(),
+            profile,
+            label,
+            computer_name(),
+            state.corporate_identity.clone(),
+            adb::daemon_adb_path(adb::installed_adb()),
+        )
+    }
+
     /// Restart the app after the page has had time to show the outcome.
     fn restart_soon(app: &tauri::AppHandle) {
         let handle = app.clone();
@@ -234,6 +248,77 @@ mod shell {
         .await;
         if outcome == ApplyOutcome::Relaunching {
             restart_soon(&app);
+        }
+        Ok(outcome)
+    }
+
+    /// Show a native picker over the main window. Only the chosen path crosses
+    /// back; the page has no dialog or file permission of its own.
+    async fn pick(
+        app: &tauri::AppHandle,
+        open: impl FnOnce(FileDialogBuilder<tauri::Wry>, Box<dyn FnOnce(Option<FilePath>) + Send>),
+    ) -> Option<PathBuf> {
+        let mut dialog = app.dialog().file();
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        open(
+            dialog,
+            Box::new(move |path| {
+                let _ = sender.send(path);
+            }),
+        );
+        receiver.await.ok().flatten()?.into_path().ok()
+    }
+
+    #[tauri::command]
+    async fn settings_pick_relay_ca(
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<Option<String>, String> {
+        ensure_settings_allowed(state.effective_corporate).map_err(str::to_owned)?;
+        let path = pick(&app, |dialog, done| {
+            dialog
+                .set_title("Choose the relay's CA certificate")
+                .add_filter("Certificates (PEM)", &["pem", "crt", "cer"])
+                .add_filter("All files", &["*"])
+                .pick_file(done);
+        })
+        .await;
+        Ok(path.map(|path| path.display().to_string()))
+    }
+
+    /// Corporate: the computer name is the only setting the user owns.
+    #[tauri::command]
+    async fn settings_apply_label(
+        label: String,
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<ApplyOutcome, String> {
+        let (true, Some(profile), Some(supervisor)) = (
+            state.effective_corporate,
+            state.profile.as_ref(),
+            state.supervisor.as_ref(),
+        ) else {
+            return Err("Only a corporate workspace sets the name alone.".to_owned());
+        };
+        let mut applied = None;
+        let outcome = apply_label(
+            &state.settings,
+            supervisor,
+            &label,
+            state.fallback_relay.as_deref(),
+            |label| {
+                let config = corporate_daemon_config(&state, profile, label);
+                applied.clone_from(&config.label);
+                config
+            },
+        )
+        .await;
+        if outcome == ApplyOutcome::Applied {
+            lock_corporate(&state).label = applied;
+            publish_corporate(&app, &state);
         }
         Ok(outcome)
     }
@@ -316,12 +401,57 @@ mod shell {
     }
 
     #[tauri::command]
+    async fn corporate_sign_out(
+        app: tauri::AppHandle,
+        state: tauri::State<'_, AppState>,
+    ) -> Result<SignOutOutcome, String> {
+        let (true, Some(profile), Some(supervisor)) = (
+            state.effective_corporate,
+            state.profile.as_ref(),
+            state.supervisor.as_ref(),
+        ) else {
+            return Ok(SignOutOutcome::Failed);
+        };
+        let label = state.settings.load(state.fallback_relay.as_deref()).label;
+        let outcome = corporate::sign_out(SignOutRequest {
+            supervisor,
+            config: corporate_daemon_config(&state, profile, label),
+            identity_file: &state.corporate_identity,
+            flight: &state.sign_in_flight,
+            pending: &state.pending,
+            rotation: &state.rotation,
+        })
+        .await;
+        if matches!(
+            outcome,
+            SignOutOutcome::SignedOut | SignOutOutcome::SignedOutNotOwned
+        ) {
+            {
+                let mut status = lock_corporate(&state);
+                status.signed_in = None;
+                status.needs_sign_in = false;
+                status.problem = None;
+            }
+            *state
+                .corporate_subject
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+            publish_corporate(&app, &state);
+        }
+        Ok(outcome)
+    }
+
+    #[tauri::command]
     async fn workspace_switch(
         mode: WorkspaceMode,
         app: tauri::AppHandle,
         state: tauri::State<'_, AppState>,
     ) -> Result<SwitchOutcome, String> {
-        let attached = state.supervisor.as_ref().is_some_and(current_attached);
+        // A daemon that isn't ours to stop outlives the switch.
+        let attached = state
+            .supervisor
+            .as_ref()
+            .is_some_and(|supervisor| !supervisor.can_stop());
         let outcome = corporate::workspace_switch(
             ready_client(&state),
             &state.pending,
@@ -459,10 +589,32 @@ mod shell {
     async fn audit_export(
         app: tauri::AppHandle,
         input: ExportInput,
+        choose_folder: bool,
         state: tauri::State<'_, AppState>,
     ) -> Result<ExportOutcome, String> {
-        let Ok(dir) = app.path().download_dir() else {
-            return Ok(ExportOutcome::SaveFailed);
+        let downloads = app.path().download_dir().ok();
+        let dir = if choose_folder {
+            if !valid_dates(&input) {
+                return Ok(ExportOutcome::InvalidDates);
+            }
+            match pick(&app, |dialog, done| {
+                let dialog = dialog.set_title("Save the audit report in");
+                match &downloads {
+                    Some(downloads) => dialog.set_directory(downloads),
+                    None => dialog,
+                }
+                .pick_folder(done);
+            })
+            .await
+            {
+                Some(dir) => dir,
+                None => return Ok(ExportOutcome::Cancelled),
+            }
+        } else {
+            match downloads {
+                Some(dir) => dir,
+                None => return Ok(ExportOutcome::SaveFailed),
+            }
         };
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -508,6 +660,7 @@ mod shell {
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 show_main(app);
             }))
+            .plugin(tauri_plugin_dialog::init())
             .on_window_event(|window, event| {
                 if window.label() == "main" {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -520,8 +673,11 @@ mod shell {
                 daemon_status,
                 settings_get,
                 settings_apply,
+                settings_apply_label,
+                settings_pick_relay_ca,
                 corporate_status,
                 corporate_sign_in,
+                corporate_sign_out,
                 workspace_switch,
                 session_resync,
                 session_connect_code,

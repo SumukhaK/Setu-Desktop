@@ -9,6 +9,8 @@ const view: SettingsView = {
   relay: "wss://relay.example.test",
   relay_pin: "",
   proxy: "",
+  relay_ca: "",
+  audit: false,
   default_label: "machine",
   default_relay: "wss://fallback.example.test",
 };
@@ -17,7 +19,7 @@ function fakePort(
   get: SettingsPort["get"],
   apply: SettingsPort["apply"] = vi.fn(() => Promise.resolve<ApplyOutcome>({ outcome: "applied" })),
 ): SettingsPort {
-  return { get, apply };
+  return { get, apply, pickRelayCa: vi.fn(), applyLabel: vi.fn() };
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
@@ -72,6 +74,8 @@ describe("SettingsPage", () => {
       relay: "wss://relay.example.test",
       relay_pin: "",
       proxy: "",
+      relay_ca: "",
+      audit: false,
     });
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Settings applied. The Setu service is restarting.",
@@ -129,7 +133,7 @@ describe("SettingsPage", () => {
     [{ outcome: "saved_for_next_start" }, "Settings saved. They apply the next time Setu starts."],
     [
       { outcome: "saved_not_owned" },
-      "Settings saved. Setu is using a service it didn't start, so quit Setu and open it again to apply them.",
+      "Settings saved. Setu is using a service it can't restart, so restart this computer to apply them.",
     ],
   ])("shows the outcome text for %j", async (outcome, copy) => {
     loaded(
@@ -186,5 +190,54 @@ describe("SettingsPage", () => {
       await pending.promise;
     });
     expect(screen.queryByDisplayValue("Desk")).toBeNull();
+  });
+
+  it("fills the CA path from the picker, and applies it with the audit choice", async () => {
+    const apply = vi.fn(() => Promise.resolve<ApplyOutcome>({ outcome: "applied" }));
+    const pickRelayCa = vi
+      .fn<SettingsPort["pickRelayCa"]>()
+      .mockResolvedValueOnce("/etc/relay-ca.pem")
+      .mockResolvedValueOnce(null);
+    loaded({ ...fakePort(() => Promise.resolve(view), apply), pickRelayCa });
+    await screen.findByDisplayValue("Desk");
+
+    const audit = screen.getByRole("checkbox", { name: "Keep an audit log on this computer" });
+    expect(audit).not.toBeChecked();
+    fireEvent.click(audit);
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
+    expect(await screen.findByDisplayValue("/etc/relay-ca.pem")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText("Relay CA certificate")).toHaveValue("/etc/relay-ca.pem");
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply and restart" }));
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({ relay_ca: "/etc/relay-ca.pem", audit: true }),
+    );
+    expect(await screen.findByText(/Settings applied/)).toBeInTheDocument();
+  });
+
+  it.each<[ApplyOutcome, string]>([
+    [
+      { outcome: "invalid", field: "relay_ca", problem: "unreadable" },
+      "Couldn't read that file. Enter the full path of a certificate file on this computer.",
+    ],
+    [
+      { outcome: "invalid", field: "relay_ca", problem: "format" },
+      "That file has no PEM certificate. Ask your administrator for the CA in PEM format.",
+    ],
+  ])("explains a refused CA file and focuses the field", async (outcome, copy) => {
+    loaded(
+      fakePort(
+        () => Promise.resolve(view),
+        () => Promise.resolve(outcome),
+      ),
+    );
+    await screen.findByDisplayValue("Desk");
+    fireEvent.click(screen.getByRole("button", { name: "Apply and restart" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(copy);
+    expect(screen.getByLabelText("Relay CA certificate")).toHaveFocus();
   });
 });

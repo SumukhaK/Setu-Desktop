@@ -319,6 +319,13 @@ svg.icon {
 .main-inner > .button {
   margin-top: 4px;
 }
+.main-inner > .card + .card,
+.main-inner > .card + p,
+.main-inner > .button + .notice,
+.main-inner > .button + .card,
+.main-inner > p + .card {
+  margin-top: 16px;
+}
 
 .button-row {
   display: flex;
@@ -531,6 +538,19 @@ form > label {
   margin: 10px 0 5px;
   font-size: 12px;
   font-weight: 670;
+}
+form > .check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.field-row {
+  display: flex;
+  gap: 8px;
+}
+.field-row .button {
+  flex: none;
 }
 input:not([type="checkbox"]) {
   width: 100%;

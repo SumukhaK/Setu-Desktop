@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::settings::{validate, SettingsInput};
 
-/// The four daemon start values. No `Debug`: a proxy URL must never be
+/// The daemon start values. No `Debug`: a proxy URL must never be
 /// printed (AD-5), even though credentials are rejected before saving.
 #[derive(Clone, PartialEq, Default)]
 pub struct ConnectionSettings {
@@ -16,6 +16,8 @@ pub struct ConnectionSettings {
     pub relay: Option<String>,
     pub relay_pin: Option<String>,
     pub proxy: Option<String>,
+    pub relay_ca: Option<String>,
+    pub audit: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +27,11 @@ struct File {
     relay: Option<String>,
     relay_pin: Option<String>,
     proxy: Option<String>,
+    // Added after version 1 shipped, so files without them still load.
+    #[serde(default)]
+    relay_ca: Option<String>,
+    #[serde(default)]
+    audit: bool,
 }
 
 pub struct SettingsStore {
@@ -59,6 +66,8 @@ impl SettingsStore {
             relay: file.relay.unwrap_or_default(),
             relay_pin: file.relay_pin.unwrap_or_default(),
             proxy: file.proxy.unwrap_or_default(),
+            relay_ca: file.relay_ca.unwrap_or_default(),
+            audit: file.audit,
         };
         validate(&input, fallback_relay).unwrap_or_default()
     }
@@ -74,6 +83,8 @@ impl SettingsStore {
             relay: settings.relay.clone(),
             relay_pin: settings.relay_pin.clone(),
             proxy: settings.proxy.clone(),
+            relay_ca: settings.relay_ca.clone(),
+            audit: settings.audit,
         };
         super::write_json_atomic(&self.path, &file)
     }

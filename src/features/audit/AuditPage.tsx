@@ -69,19 +69,22 @@ export function AuditPage({ port }: { port: AuditPort }) {
     };
   }, [dialogOpen]);
 
-  async function save() {
+  async function save(chooseFolder: boolean) {
     const current = ++exportSequence.current;
     setExporting(true);
     setDateError(false);
     setExportOutcome(null);
     setExportError(null);
     try {
-      const result = await port.export({ format, since, until });
+      const result = await port.export({ format, since, until }, chooseFolder);
       if (current !== exportSequence.current) {
         return;
       }
       if (result.outcome === "invalid_dates") {
         setDateError(true);
+        return;
+      }
+      if (result.outcome === "cancelled") {
         return;
       }
       setDialogOpen(false);
@@ -329,10 +332,20 @@ export function AuditPage({ port }: { port: AuditPort }) {
                 className="button primary"
                 disabled={exporting}
                 onClick={() => {
-                  void save();
+                  void save(false);
                 }}
               >
                 {exporting ? "Saving…" : "Save to Downloads"}
+              </button>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={exporting}
+                onClick={() => {
+                  void save(true);
+                }}
+              >
+                Choose folder…
               </button>
               <button
                 type="button"

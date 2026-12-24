@@ -32,6 +32,7 @@ import type {
   CorporateStatus,
   CorporateTokenEvent,
   SignInOutcome,
+  SignOutOutcome,
   SwitchOutcome,
   WorkspaceMode,
 } from "../features/corporate/corporatePort";
@@ -53,8 +54,8 @@ export const tauriAuditPort: AuditPort = {
   status() {
     return invoke<AuditOutcome>("audit_status");
   },
-  export(input: ExportInput) {
-    return invoke<ExportOutcome>("audit_export", { input });
+  export(input: ExportInput, chooseFolder: boolean) {
+    return invoke<ExportOutcome>("audit_export", { input, chooseFolder });
   },
 };
 
@@ -70,6 +71,12 @@ export const tauriSettingsPort: SettingsPort = {
   },
   apply(input: SettingsInput) {
     return invoke<ApplyOutcome>("settings_apply", { input });
+  },
+  pickRelayCa() {
+    return invoke<string | null>("settings_pick_relay_ca");
+  },
+  applyLabel(label) {
+    return invoke<ApplyOutcome>("settings_apply_label", { label });
   },
 };
 
@@ -112,6 +119,9 @@ export const tauriCorporatePort: CorporatePort = {
   },
   signIn() {
     return invoke<SignInOutcome>("corporate_sign_in");
+  },
+  signOut() {
+    return invoke<SignOutOutcome>("corporate_sign_out");
   },
   switchWorkspace(mode: WorkspaceMode) {
     return invoke<SwitchOutcome>("workspace_switch", { mode });

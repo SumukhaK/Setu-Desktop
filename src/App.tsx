@@ -9,6 +9,7 @@ import type {
   CorporatePort,
   CorporateStatus,
   SignInOutcome,
+  SignOutOutcome,
   SwitchOutcome,
   WorkspaceMode,
 } from "./features/corporate/corporatePort";
@@ -111,7 +112,7 @@ export function App({
   if (diagnosticsPort !== undefined) {
     items.push("diagnostics");
   }
-  if (settingsPort !== undefined && !corporateMode) {
+  if (settingsPort !== undefined) {
     items.push("settings");
   }
   const endedNotices = sessions.ended.filter(
@@ -246,9 +247,25 @@ export function App({
       });
   }, [corporate, signingIn]);
 
+  const signOut = useCallback(async (): Promise<SignOutOutcome> => {
+    if (corporate === undefined) {
+      return { outcome: "failed" };
+    }
+    const outcome = await corporate.signOut();
+    if (outcome.outcome === "signed_out" || outcome.outcome === "signed_out_not_owned") {
+      setSignInOutcome(null);
+      setTokenRejected(false);
+    }
+    return outcome;
+  }, [corporate]);
+
   const chooseWorkspace = useCallback(
     (target: WorkspaceMode) => {
       if (corporate === undefined || switching) {
+        return;
+      }
+      if (target === mode) {
+        setSwitchOpen(false);
         return;
       }
       setSwitching(true);
@@ -265,7 +282,7 @@ export function App({
           setSwitching(false);
         });
     },
-    [corporate, switching],
+    [corporate, mode, switching],
   );
 
   // A rejected `app_quit` resets the guard so Quit can be retried, hides the
@@ -368,7 +385,9 @@ export function App({
           onDismissEnded={(session) => {
             setDismissedEnded((current) => new Set(current).add(endedKey(session)));
           }}
-          reconnect={devicesPort === undefined ? undefined : devicesPort.connect.bind(devicesPort)}
+          devicesPort={devicesPort}
+          presencePort={presencePort}
+          epoch={sessions.epoch}
           mode={mode}
           label={corporateStatus?.label ?? null}
           org={org}
@@ -381,6 +400,14 @@ export function App({
           signInBusy={signingIn}
           tokenRejected={tokenRejected}
           onSignIn={corporate === undefined ? undefined : signIn}
+          onSignOut={corporate === undefined ? undefined : signOut}
+          onOpenDiagnostics={
+            items.includes("diagnostics")
+              ? () => {
+                  setPage("diagnostics");
+                }
+              : undefined
+          }
           onOpenSettings={
             items.includes("settings")
               ? () => {
@@ -413,7 +440,11 @@ export function App({
       ) : page === "diagnostics" && diagnosticsPort !== undefined ? (
         <DiagnosticsPage port={diagnosticsPort} clipboard={targetClipboard} />
       ) : page === "settings" && settingsPort !== undefined ? (
-        <SettingsPage port={settingsPort} liveDeviceIds={live.map((session) => session.deviceId)} />
+        <SettingsPage
+          port={settingsPort}
+          liveDeviceIds={live.map((session) => session.deviceId)}
+          managed={corporateMode ? { org, relay: corporateStatus?.relay ?? null } : null}
+        />
       ) : null}
     </Shell>
   );

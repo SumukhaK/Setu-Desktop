@@ -245,8 +245,10 @@ async fn run(bin_dir: PathBuf) {
         label: Some("e2e".to_owned()),
         adb_path: None,
         relay_pin: None,
+        relay_ca: None,
         proxy: None,
         corporate: None,
+        audit: false,
     };
     let supervisor = Supervisor::start(
         Workspace::Solo,

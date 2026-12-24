@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use setu_desktop::commands::corporate::{ensure_settings_allowed, MANAGED_SETTINGS};
 use setu_desktop::commands::settings::{
-    apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem, SettingsField,
-    SettingsInput,
+    apply_label, apply_settings, build_config, settings_view, validate, ApplyOutcome, Problem,
+    SettingsField, SettingsInput,
 };
-use setu_desktop::daemon::{DaemonConfig, DaemonState, Supervisor, SupervisorOptions, Workspace};
+use setu_desktop::daemon::{
+    read_attach_record, write_attach_record, DaemonConfig, DaemonState, Supervisor,
+    SupervisorOptions, Workspace,
+};
 use setu_desktop::store::settings::{ConnectionSettings, SettingsStore};
 use tokio::time::timeout;
 
@@ -44,6 +47,8 @@ fn input(label: &str, relay: &str, pin: &str, proxy: &str) -> SettingsInput {
         relay: relay.into(),
         relay_pin: pin.into(),
         proxy: proxy.into(),
+        relay_ca: String::new(),
+        audit: false,
     }
 }
 
@@ -123,8 +128,10 @@ fn base_config() -> DaemonConfig {
         label: None,
         adb_path: None,
         relay_pin: None,
+        relay_ca: None,
         proxy: None,
         corporate: None,
+        audit: false,
     }
 }
 
@@ -274,6 +281,8 @@ fn build_config_prefers_settings_and_keeps_optional_flags() {
         relay: Some("wss://relay.example.test".into()),
         relay_pin: Some("ab".repeat(32)),
         proxy: Some("http://proxy.example.test:8080".into()),
+        relay_ca: None,
+        audit: false,
     };
     let config = build_config(
         fake_daemon_path(),
@@ -328,6 +337,8 @@ fn settings_round_trip_and_invalid_files_load_default() {
         relay: Some("wss://relay.example.test".into()),
         relay_pin: Some(pin64()),
         proxy: Some("http://proxy.example.test:8080".into()),
+        relay_ca: None,
+        audit: false,
     };
     store.save(&settings).unwrap();
     assert!(store.load(None) == settings);
@@ -362,6 +373,8 @@ fn pin_saved_for_the_built_in_wss_relay_survives_a_restart() {
         relay: String::new(),
         relay_pin: pin64(),
         proxy: "http://proxy.example.test:8080".into(),
+        relay_ca: String::new(),
+        audit: false,
     };
     let settings = validate(&input, Some(fallback)).expect("pin for built-in wss relay");
     store.save(&settings).unwrap();
@@ -509,13 +522,17 @@ async fn an_attached_daemon_is_saved_not_restarted() {
         fast_options(),
     );
     let mut owner_rx = owner.subscribe();
-    let (_owner_generation, owner_pid, _) = wait_ready(&mut owner_rx).await;
+    let (_owner_generation, _, _) = wait_ready(&mut owner_rx).await;
+    // A record that names some other program: this daemon isn't ours to stop.
+    let mut record = read_attach_record(&state).expect("record");
+    record.pid = std::process::id();
+    write_attach_record(&state, &record).expect("rewrite record");
 
     let attached = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
     let mut attached_rx = attached.subscribe();
     let (attached_generation, attached_pid, is_attached) = wait_ready(&mut attached_rx).await;
     assert!(is_attached);
-    assert_eq!(attached_pid, owner_pid);
+    assert_eq!(attached_pid, std::process::id());
 
     let store = SettingsStore::new(&state);
     let outcome = apply_settings(
@@ -561,6 +578,8 @@ fn settings_view_defaults_are_redacted_and_empty_when_absent() {
         relay: None,
         relay_pin: None,
         proxy: None,
+        relay_ca: None,
+        audit: false,
     };
     let view = settings_view(&settings, Some("wss://relay.example.test"), Some("machine"));
     assert_eq!(view.label, "");
@@ -572,4 +591,120 @@ fn settings_view_defaults_are_redacted_and_empty_when_absent() {
         view.default_relay.as_deref(),
         Some("wss://relay.example.test")
     );
+}
+
+#[tokio::test]
+async fn a_corporate_name_change_restarts_the_daemon_and_keeps_the_solo_relay() {
+    let _env = lock_env();
+    let tmp = tempfile::tempdir().unwrap();
+    let app_data = tmp.path().to_path_buf();
+    let args_file = tmp.path().join("args.jsonl");
+    std::env::set_var("FAKE_DAEMON_ARGS_FILE", &args_file);
+    let store = SettingsStore::new(&Workspace::Solo.state_dir(&app_data));
+    let solo = validate(&input("Old", "wss://solo.example.test", "", ""), None)
+        .unwrap_or_else(|_| panic!("valid settings"));
+    store.save(&solo).unwrap();
+
+    let supervisor = Supervisor::start(Workspace::Solo, app_data, base_config(), fast_options());
+    let mut rx = supervisor.subscribe();
+    let (generation, _, _) = wait_ready(&mut rx).await;
+
+    let rejected = apply_label(&store, &supervisor, &"x".repeat(65), None, |_| {
+        panic!("a rejected name never restarts the daemon")
+    })
+    .await;
+    assert_eq!(
+        rejected,
+        ApplyOutcome::Invalid {
+            field: SettingsField::Label,
+            problem: Problem::TooLong
+        }
+    );
+
+    let outcome = apply_label(&store, &supervisor, "  Lab bench ", None, |label| {
+        DaemonConfig {
+            label,
+            ..base_config()
+        }
+    })
+    .await;
+    assert_eq!(outcome, ApplyOutcome::Applied);
+    wait_generation_above(&mut rx, generation).await;
+    supervisor.stop().await;
+
+    let text = std::fs::read_to_string(&args_file).unwrap();
+    let last: Vec<String> = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert!(has_pair(&last, "--label", "Lab bench"));
+    let saved = store.load(None);
+    assert_eq!(saved.label.as_deref(), Some("Lab bench"));
+    assert_eq!(saved.relay.as_deref(), Some("wss://solo.example.test"));
+}
+
+#[test]
+fn a_relay_ca_needs_wss_and_an_absolute_path() {
+    let ca = std::env::temp_dir().join("relay-ca.pem");
+    let with = |relay: &str, relay_ca: &str| SettingsInput {
+        relay_ca: relay_ca.into(),
+        ..input("", relay, "", "")
+    };
+    let ca = ca.to_string_lossy().into_owned();
+    let saved = validate(&with("wss://relay.example:7000", &format!(" {ca} ")), None).ok();
+    assert_eq!(saved.and_then(|saved| saved.relay_ca), Some(ca.clone()));
+    assert!(validate(&with("", &ca), Some("wss://built-in.example")).is_ok());
+    assert_eq!(
+        invalid(&with("relay.example:7000", &ca), None),
+        (SettingsField::RelayCa, Problem::NeedsWss)
+    );
+    assert_eq!(
+        invalid(&with("wss://relay.example:7000", "relay-ca.pem"), None),
+        (SettingsField::RelayCa, Problem::Unreadable)
+    );
+}
+
+#[tokio::test]
+async fn apply_reads_the_relay_ca_and_a_later_loss_keeps_the_other_settings() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = SettingsStore::new(dir.path());
+    let ca = dir.path().join("relay-ca.pem");
+    let input = SettingsInput {
+        relay_ca: ca.to_string_lossy().into_owned(),
+        audit: true,
+        ..input("Desk", "wss://relay.example:7000", "", "")
+    };
+    let apply = || apply_settings(&store, None, &input, None, fake_daemon_path(), None, None);
+    let refused = |problem| ApplyOutcome::Invalid {
+        field: SettingsField::RelayCa,
+        problem,
+    };
+
+    assert_eq!(apply().await, refused(Problem::Unreadable));
+    std::fs::write(&ca, "not a certificate").expect("write");
+    assert_eq!(apply().await, refused(Problem::Format));
+    assert!(!settings_file(dir.path()).exists(), "nothing was saved");
+
+    std::fs::write(&ca, "-----BEGIN CERTIFICATE-----\n").expect("write");
+    assert_eq!(apply().await, ApplyOutcome::Relaunching);
+
+    std::fs::remove_file(&ca).expect("remove");
+    let loaded = store.load(None);
+    assert_eq!(loaded.relay.as_deref(), Some("wss://relay.example:7000"));
+    assert_eq!(loaded.label.as_deref(), Some("Desk"));
+    assert!(loaded.audit);
+    let config = build_config(fake_daemon_path(), None, &loaded, None, None).expect("config");
+    assert_eq!(config.relay_ca, Some(ca));
+    assert!(config.audit);
+}
+
+#[test]
+fn a_settings_file_from_before_these_fields_still_loads() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(
+        settings_file(dir.path()),
+        r#"{"version":1,"label":"Desk","relay":"127.0.0.1:7000","relay_pin":null,"proxy":null}"#,
+    )
+    .expect("write");
+    let loaded = SettingsStore::new(dir.path()).load(None);
+    assert_eq!(loaded.relay.as_deref(), Some("127.0.0.1:7000"));
+    assert_eq!(loaded.relay_ca, None);
+    assert!(!loaded.audit, "audit is off unless the user turns it on");
 }

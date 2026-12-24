@@ -26,17 +26,18 @@ function corporateRecovery(outcome: ConnectOutcome): Recovery | null {
       };
     case "no_grant":
       return {
-        message: "Your organization doesn't grant you this device. Contact your administrator.",
+        message: "You don't have access to this device. Ask your IT administrator for access.",
         action: null,
       };
     case "revoked":
       return {
-        message: "Access was revoked by your organization. Contact your administrator.",
+        message: "Your access was revoked by your administrator.",
         action: null,
       };
     case "blocked":
       return {
-        message: "This device's management policy disallows debugging.",
+        message:
+          "Debugging is restricted by your organization's device policy. Contact your IT administrator.",
         action: null,
       };
     case "unavailable":

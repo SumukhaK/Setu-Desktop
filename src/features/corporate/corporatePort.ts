@@ -45,12 +45,19 @@ export type SwitchOutcome =
   | { outcome: "unavailable" }
   | { outcome: "save_failed" };
 
+export type SignOutOutcome =
+  | { outcome: "signed_out" }
+  | { outcome: "signed_out_not_owned" }
+  | { outcome: "in_progress" }
+  | { outcome: "failed" };
+
 export type CorporateTokenEvent =
   { kind: "updated"; subject: string; expires_at: string } | { kind: "rejected" };
 
 export interface CorporatePort {
   status(): Promise<CorporateStatus>;
   signIn(): Promise<SignInOutcome>;
+  signOut(): Promise<SignOutOutcome>;
   switchWorkspace(mode: WorkspaceMode): Promise<SwitchOutcome>;
   subscribeStatus(onStatus: (status: CorporateStatus) => void): Promise<() => void>;
   subscribeToken(onEvent: (event: CorporateTokenEvent) => void): Promise<() => void>;

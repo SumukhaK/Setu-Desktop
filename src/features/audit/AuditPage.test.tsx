@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { integrityView } from "./auditText";
@@ -114,7 +114,7 @@ describe("AuditPage", () => {
   );
 
   it.each<[AuditOutcome, string]>([
-    [{ outcome: "disabled" }, "Audit is off for this workspace."],
+    [{ outcome: "disabled" }, "Audit is off for this workspace. You can turn it on in Settings."],
     [{ outcome: "not_ready" }, "The Setu service isn't ready. Try again when it is."],
     [{ outcome: "timed_out" }, "Verification took too long. Try again."],
     [{ outcome: "failed", code: -32603 }, "Couldn't verify the audit log. Try again."],
@@ -226,15 +226,36 @@ describe("AuditPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save to Downloads" }));
 
     expect(exportRun).toHaveBeenCalledTimes(1);
-    expect(exportRun).toHaveBeenCalledWith({
-      format: "csv",
-      since: "2026-11-01",
-      until: "2026-11-02",
-    });
+    expect(exportRun).toHaveBeenCalledWith(
+      { format: "csv", since: "2026-11-01", until: "2026-11-02" },
+      false,
+    );
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Report saved to C:/Downloads/report.csv.",
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("saves to a chosen folder, and keeps the dialog when the picker is closed", async () => {
+    const exportRun = vi
+      .fn<AuditPort["export"]>()
+      .mockResolvedValueOnce({ outcome: "cancelled" })
+      .mockResolvedValueOnce({ outcome: "saved", path: "D:/Audit/report.json", tampered: false });
+    render(<AuditPage port={fakePort(() => Promise.resolve(status("verified")), exportRun)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Export report" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Choose folder…" })).toBeEnabled();
+    });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Report saved to D:/Audit/report.json.",
+    );
+    expect(exportRun).toHaveBeenLastCalledWith({ format: "json", since: "", until: "" }, true);
   });
 
   it("shows the tampered sentence for a tampered export", async () => {
@@ -290,7 +311,7 @@ describe("AuditPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Export report" }));
     fireEvent.click(screen.getByRole("button", { name: "Save to Downloads" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't save the report to Downloads. Try again.",
+      "Couldn't save the report there. Choose another folder.",
     );
 
     rerender(
